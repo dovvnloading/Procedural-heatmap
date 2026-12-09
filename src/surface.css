@@ -1,0 +1,10 @@
+.surface-viewport canvas {
+  border: 0;
+  outline: none;
+}
+.surface-viewport {
+  border-radius: 3px;
+}
+.surface-viewport:focus-within {
+  outline: none;
+}
