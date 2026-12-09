@@ -3947,3 +3947,39 @@ input[type="range"]:focus-visible {
     font-size: 7px;
   }
 }
+
+.field-frame > .ruler-x {
+  top: -23px;
+  left: 0;
+  right: 0;
+  width: 100%;
+  padding-top: 0;
+  border: 0;
+  font-size: 7px;
+  color: #75947b;
+}
+.field-frame > .ruler-x span:before {
+  top: 14px;
+  height: 3px;
+}
+.field-frame > .ruler-y {
+  top: 0;
+  bottom: 0;
+  left: -25px;
+  font-size: 7px;
+  color: #75947b;
+}
+.field-frame > .ruler-y span {
+  writing-mode: horizontal-tb;
+  transform: translateY(-50%);
+}
+@media (max-width: 540px) {
+  .field-frame > .ruler-x {
+    font-size: 6px;
+    top: -19px;
+  }
+  .field-frame > .ruler-y {
+    font-size: 6px;
+    left: -21px;
+  }
+}

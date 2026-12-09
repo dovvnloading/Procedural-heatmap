@@ -4,6 +4,10 @@
 
 Isofield turns scalar fields into a visual authoring workflow: combine procedural signals, place weighted sources, inspect the result in 2D and 3D, and export maps for a game engine, material pipeline, or further analysis. The application runs entirely in your browser and deploys as a static GitHub Pages site.
 
+**[Launch Isofield](https://dovvnloading.github.io/Procedural-heatmap/)**
+
+![Isofield surface workspace with a curvature signal on a torus knot](docs/isofield-surface.jpg)
+
 ## What you can build
 
 - **Terrain and placement masks:** seeded fractal noise, ridged noise, billow noise, cellular distances, domain warping, and seamless procedural tiles.
@@ -42,9 +46,7 @@ The build produces `dist/`. It contains only static files; no API keys, server r
 
 The workflow installs locked dependencies, runs the tests, type-checks the application, builds `dist/`, and publishes the Pages artifact. Pull requests run verification without publishing. A successful build is distinct from a successful deployment; Pages must be enabled in repository settings before the publish job can run.
 
-For this repository, the expected Pages address after publishing is:
-
-`https://dovvnloading.github.io/Procedural-heatmap/`
+This repository is published at [dovvnloading.github.io/Procedural-heatmap](https://dovvnloading.github.io/Procedural-heatmap/).
 
 See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pages/getting-started-with-github-pages/using-custom-workflows-with-github-pages).
 

@@ -102,22 +102,20 @@ export default function FieldViewport({
       const heat = document.createElement("canvas");
       heat.width = c.width;
       heat.height = c.height;
-      heat
-        .getContext("2d")!
-        .putImageData(
-          new ImageData(
-            new Uint8ClampedArray(
-              renderFieldPixels(field.values, field.width, field.height, {
-                ...appearance,
-                opacity: 1,
-              }),
-            ),
-            field.width,
-            field.height,
+      heat.getContext("2d")!.putImageData(
+        new ImageData(
+          new Uint8ClampedArray(
+            renderFieldPixels(field.values, field.width, field.height, {
+              ...appearance,
+              opacity: 1,
+            }),
           ),
-          0,
-          0,
-        );
+          field.width,
+          field.height,
+        ),
+        0,
+        0,
+      );
       ctx.globalAlpha = appearance.opacity;
       ctx.drawImage(heat, 0, 0);
       ctx.globalAlpha = 1;
@@ -183,16 +181,6 @@ export default function FieldViewport({
         drag.current = null;
       }}
     >
-      <div className="ruler ruler-x">
-        {[0, 0.25, 0.5, 0.75, 1].map((n) => (
-          <span key={n}>{n.toFixed(2)}</span>
-        ))}
-      </div>
-      <div className="ruler ruler-y">
-        {[0, 0.25, 0.5, 0.75, 1].map((n) => (
-          <span key={n}>{n.toFixed(2)}</span>
-        ))}
-      </div>
       <div className="domain-label">
         NORMALIZED DOMAIN <span>XY</span>
       </div>
@@ -203,6 +191,16 @@ export default function FieldViewport({
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
+        <div className="ruler ruler-x">
+          {[0, 0.25, 0.5, 0.75, 1].map((n) => (
+            <span key={n}>{n.toFixed(2)}</span>
+          ))}
+        </div>
+        <div className="ruler ruler-y">
+          {[0, 0.25, 0.5, 0.75, 1].map((n) => (
+            <span key={n}>{n.toFixed(2)}</span>
+          ))}
+        </div>
         {repeat && <div className="repeated-field" />}
         <div className="canvas-corners" />
         <canvas
