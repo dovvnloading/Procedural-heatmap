@@ -145,6 +145,6 @@ export function exportContoursSVG(field: FieldResult, levels = 12): Blob {
     if (segments.length) paths.push(`<path data-value="${level.toFixed(6)}" d="${segments.join('')}"/>`);
   }
   return new Blob([
-    `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width - 1 || 1} ${height - 1 || 1}">\n<title>Isofield scalar contours</title>\n<desc>${levels} evenly spaced iso-levels between 0 and 1. Scalar field ${width} by ${height}; sampling step ${step}. Coordinates use an upper-left origin.</desc>\n<g fill="none" stroke="#182027" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">\n${paths.join('\n')}\n</g>\n</svg>`,
+    `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width - 1 || 1} ${height - 1 || 1}">\n<title>Scalar field contours</title>\n<desc>${levels} evenly spaced iso-levels between 0 and 1. Scalar field ${width} by ${height}; sampling step ${step}. Coordinates use an upper-left origin.</desc>\n<g fill="none" stroke="#182027" stroke-width="1" stroke-linecap="round" stroke-linejoin="round">\n${paths.join('\n')}\n</g>\n</svg>`,
   ], { type: 'image/svg+xml;charset=utf-8' });
 }

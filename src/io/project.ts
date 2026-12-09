@@ -87,7 +87,7 @@ function validateLayer(value: unknown): FieldLayer {
 
 function validateProject(value: unknown, typedAssets = false): ValidatedProject {
   const p = record(value, 'Project');
-  if (p.version !== 1) throw new Error('This project version is not supported. Choose an Isofield version 1 project.');
+  if (p.version !== 1) throw new Error('This project version is not supported. Choose a version 1 heatmap project.');
   const s = record(p.settings, 'Field settings');
   const a = record(p.appearance, 'Appearance');
   const settings: FieldSettings = {
@@ -162,7 +162,7 @@ function validateProject(value: unknown, typedAssets = false): ValidatedProject 
 export function parseProject(text: string): ProjectState {
   if (text.length > MAX_PROJECT_BYTES) throw new Error('Project files must be smaller than 128 MB.');
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new Error('This is not a valid Isofield JSON project.'); }
+  try { value = JSON.parse(text); } catch { throw new Error('This is not a valid heatmap JSON project.'); }
   // JSON parsing can only produce ordinary arrays; typed assets are accepted
   // exclusively by the IndexedDB restoration path below.
   return validateProject(value) as ProjectState;
