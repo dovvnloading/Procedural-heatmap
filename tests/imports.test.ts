@@ -78,6 +78,31 @@ test('GLB imports local binary data and applies scene transforms', async () => {
   assert.deepEqual(mesh.bounds, { min: [2, 3, 4], max: [3, 4, 4] });
 });
 
+test('mirrored GLB instances preserve outward winding when scene transforms are flattened', async () => {
+  const positions = new Float32Array([0, 0, 0, 1, 0, 0, 0, 1, 0]);
+  const document = {
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0, scale: [-1, 1, 1] }],
+    meshes: [{ primitives: [{ attributes: { POSITION: 0 } }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 3, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 0] }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: positions.byteLength }], buffers: [{ byteLength: positions.byteLength }],
+  };
+  const json = new TextEncoder().encode(JSON.stringify(document));
+  const jsonLength = Math.ceil(json.length / 4) * 4;
+  const buffer = new ArrayBuffer(28 + jsonLength + positions.byteLength), view = new DataView(buffer);
+  view.setUint32(0, 0x46546c67, true); view.setUint32(4, 2, true); view.setUint32(8, buffer.byteLength, true);
+  view.setUint32(12, jsonLength, true); view.setUint32(16, 0x4e4f534a, true);
+  new Uint8Array(buffer, 20, jsonLength).fill(32); new Uint8Array(buffer, 20, json.length).set(json);
+  view.setUint32(20 + jsonLength, positions.byteLength, true); view.setUint32(24 + jsonLength, 0x004e4942, true);
+  new Uint8Array(buffer, 28 + jsonLength).set(new Uint8Array(positions.buffer));
+  const mesh = await importMesh(new File([buffer], 'mirrored.glb'));
+  assert.deepEqual(mesh.bounds, { min: [-1, 0, 0], max: [0, 1, 0] });
+  const [a, b, c] = Array.from(mesh.indices!);
+  const normalZ = (mesh.positions[b * 3] - mesh.positions[a * 3]) * (mesh.positions[c * 3 + 1] - mesh.positions[a * 3 + 1])
+    - (mesh.positions[b * 3 + 1] - mesh.positions[a * 3 + 1]) * (mesh.positions[c * 3] - mesh.positions[a * 3]);
+  assert.ok(normalZ > 0, 'Mirroring must preserve the front face after flattening.');
+  assert.ok(mesh.normals![2] > .99, 'Stored normals must agree with the triangle winding.');
+});
+
 test('UV bake and field sampling agree with image top-down coordinates', () => {
   const geometry = new THREE.PlaneGeometry(1, 1, 1, 1);
   const mesh = geometryToMesh(geometry, 'plane');
@@ -158,4 +183,15 @@ test('invalid geometry and faceless PLY fail with actionable messages', async ()
   new DataView(truncatedSTL).setUint32(80, 4_294_967_295, true);
   await assert.rejects(() => importMesh(new File([truncatedSTL], 'truncated.stl')), /truncated/);
   await assert.rejects(() => importMesh(new File(['ply\nformat ascii 1.0\nelement vertex 999999999\nproperty float x\nelement face 1\nproperty list uchar uint vertex_indices\nend_header\n'], 'oversized.ply')), /limit/);
+});
+
+test('geometry validation rejects fractional indices and incomplete normal attributes', () => {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 1, 0, 0, 0, 1, 0], 3));
+  geometry.setIndex(new THREE.Float32BufferAttribute([0, 1, 1.5], 1));
+  assert.throws(() => geometryToMesh(geometry, 'fractional'), /missing vertex/);
+  geometry.setIndex([0, 1, 2]);
+  geometry.setAttribute('normal', new THREE.Float32BufferAttribute([0, 0, 1], 3));
+  assert.throws(() => geometryToMesh(geometry, 'missing normals'), /normals must match/);
+  geometry.dispose();
 });

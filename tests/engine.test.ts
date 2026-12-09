@@ -112,6 +112,19 @@ test('statistics describe all returned pixels and include the maximum histogram 
   assert.equal(result.stats.active, result.values.filter(v => v > 0.5).length / result.values.length);
 });
 
+test('statistics use stored Float32 values at threshold boundaries', () => {
+  const gradient = layer({ type: 'gradient' });
+  gradient.params.offset = .25;
+  const result = computeField([gradient], { ...settings, resolution: 2, gamma: 2.0000001 });
+  assert.deepEqual(Array.from(result.values), [.5, 1, .5, 1]);
+  assert.equal(result.stats.min, .5);
+  assert.equal(result.stats.mean, .75);
+  assert.equal(result.stats.std, .25);
+  assert.equal(result.stats.active, .5);
+  assert.equal(result.stats.histogram[32], 2);
+  assert.equal(result.stats.histogram[63], 2);
+});
+
 test('color mapping preserves scalar inputs and produces opaque RGBA buffers', () => {
   const result = computeField([layer()], settings);
   const copy = result.values.slice();

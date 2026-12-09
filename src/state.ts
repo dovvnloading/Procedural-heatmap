@@ -1,13 +1,58 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { FieldResult } from "./types";
 import { presetDocument, type StudioDocument } from "./presets";
+import { validateStoredDocument } from "./io/project";
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open("isofield-studio", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("workspace");
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    let settled = false;
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
+      reject(error);
+    };
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains("workspace"))
+        req.result.createObjectStore("workspace");
+    };
+    req.onsuccess = () => {
+      if (settled) {
+        req.result.close();
+        return;
+      }
+      settled = true;
+      resolve(req.result);
+    };
+    req.onerror = () => fail(req.error);
+    req.onblocked = () =>
+      fail(new Error("Local storage is open in another tab."));
+  });
+}
+
+async function workspaceTransaction<T>(
+  mode: IDBTransactionMode,
+  operation: (store: IDBObjectStore) => IDBRequest<T>,
+): Promise<T> {
+  const db = await openDatabase();
+  return new Promise((resolve, reject) => {
+    try {
+      const tx = db.transaction("workspace", mode);
+      const request = operation(tx.objectStore("workspace"));
+      tx.oncomplete = () => {
+        db.close();
+        resolve(request.result);
+      };
+      const fail = () => {
+        db.close();
+        reject(tx.error || new Error("Local storage could not be updated."));
+      };
+      tx.onerror = fail;
+      tx.onabort = fail;
+    } catch (error) {
+      db.close();
+      reject(error);
+    }
   });
 }
 
@@ -24,50 +69,35 @@ export function useStudio() {
   const [ready, setReady] = useState(false);
   const last = useRef({ key: "", time: 0 });
   const changed = useRef(false);
+  // Transactions are serialized so a slow older save cannot replace a newer one.
+  const saveQueue = useRef<Promise<unknown>>(Promise.resolve());
   useEffect(() => {
     let active = true;
-    openDatabase()
-      .then(
-        (db) =>
-          new Promise<unknown>((resolve, reject) => {
-            const tx = db.transaction("workspace", "readonly");
-            const req = tx.objectStore("workspace").get("current");
-            req.onsuccess = () => resolve(req.result);
-            req.onerror = () => reject(req.error);
-            tx.oncomplete = () => db.close();
-          }),
-      )
-      .then((value) => {
-        const saved = value as
-          { version?: number; doc?: StudioDocument } | undefined;
-        if (
-          active &&
-          !changed.current &&
-          saved?.version === 1 &&
-          saved.doc &&
-          Array.isArray(saved.doc.layers) &&
-          saved.doc.settings &&
-          saved.doc.appearance &&
-          Array.isArray(saved.doc.sources)
-        ) {
-          const restored = {
-            ...saved.doc,
-            heightScale: saved.doc.heightScale ?? 0.32,
-            projection:
-              saved.doc.projection ||
-              (saved.doc.mesh?.uvs ? ("uv" as const) : ("xy" as const)),
-          };
+    workspaceTransaction("readonly", (store) => store.get("current"))
+      .then((value: unknown) => {
+        if (!active) return;
+        if (value !== undefined && !changed.current) {
+          if (
+            !value ||
+            typeof value !== "object" ||
+            !("version" in value) ||
+            value.version !== 1 ||
+            !("doc" in value)
+          ) {
+            throw new Error("The saved workspace is invalid.");
+          }
+          const restored = validateStoredDocument(value.doc);
           setDoc(restored);
           current.current = restored;
         }
-        if (active) {
-          setSaveStatus("Saved on device");
-          setReady(true);
-        }
+        setSaveStatus(
+          value === undefined ? "Session ready" : "Saved on device",
+        );
+        setReady(true);
       })
       .catch(() => {
         if (active) {
-          setSaveStatus("Session only");
+          setSaveStatus("Session only · save a project copy");
           setReady(true);
         }
       });
@@ -76,29 +106,31 @@ export function useStudio() {
     };
   }, []);
   useEffect(() => {
-    if (!ready) return;
+    // Merely opening the app must not overwrite an unreadable saved workspace.
+    if (!ready || !changed.current) return;
+    let active = true;
     setSaveStatus("Saving changes");
     const timeout = window.setTimeout(() => {
-      openDatabase()
-        .then(
-          (db) =>
-            new Promise<void>((resolve, reject) => {
-              const tx = db.transaction("workspace", "readwrite");
-              tx.objectStore("workspace").put({ version: 1, doc }, "current");
-              tx.oncomplete = () => {
-                db.close();
-                resolve();
-              };
-              tx.onerror = () => {
-                db.close();
-                reject(tx.error);
-              };
-            }),
-        )
-        .then(() => setSaveStatus("Saved on device"))
-        .catch(() => setSaveStatus("Session only"));
+      const save = saveQueue.current
+        .catch(() => undefined)
+        .then(() =>
+          workspaceTransaction("readwrite", (store) =>
+            store.put({ version: 1, doc }, "current"),
+          ),
+        );
+      saveQueue.current = save;
+      save
+        .then(() => {
+          if (active) setSaveStatus("Saved on device");
+        })
+        .catch(() => {
+          if (active) setSaveStatus("Session only · save a project copy");
+        });
     }, 750);
-    return () => clearTimeout(timeout);
+    return () => {
+      active = false;
+      clearTimeout(timeout);
+    };
   }, [doc, ready]);
   const update = useCallback(
     (fn: (d: StudioDocument) => StudioDocument, key = "") => {
@@ -122,6 +154,7 @@ export function useStudio() {
     const prev = undoStack.current.pop();
     if (!prev) return;
     redoStack.current.push(current.current);
+    changed.current = true;
     current.current = prev;
     setDoc(prev);
     last.current.key = "";
@@ -131,6 +164,7 @@ export function useStudio() {
     const next = redoStack.current.pop();
     if (!next) return;
     undoStack.current.push(current.current);
+    changed.current = true;
     current.current = next;
     setDoc(next);
     last.current.key = "";
@@ -156,52 +190,99 @@ export function useField(doc: StudioDocument) {
   const [field, setField] = useState<FieldResult | null>(null);
   const [computing, setComputing] = useState(true),
     [error, setError] = useState("");
-  const startWorker = useCallback(() => {
-    worker.current?.terminate();
-    const instance = new Worker(
-      new URL("./engine/field.worker.ts", import.meta.url),
-      { type: "module" },
-    );
-    worker.current = instance;
-    instance.onmessage = (
-      e: MessageEvent<{ id: number; result?: FieldResult; error?: string }>,
-    ) => {
-      if (e.data.id !== sequence.current) return;
-      running.current = false;
-      if (e.data.result) {
-        setField(e.data.result);
-        setError("");
-      } else setError(e.data.error || "The field could not be generated.");
-      setComputing(false);
-    };
-    instance.onerror = (e) => {
-      running.current = false;
-      setError(e.message || "The field worker could not start.");
-      setComputing(false);
-    };
-  }, []);
-  useEffect(() => {
-    startWorker();
-    return () => {
+  useEffect(
+    () => () => {
       worker.current?.terminate();
       worker.current = null;
       running.current = false;
-    };
-  }, []);
+    },
+    [],
+  );
   useEffect(() => {
     const id = ++sequence.current;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     setComputing(true);
+    setError("");
     const timer = window.setTimeout(() => {
-      if (running.current) startWorker();
-      running.current = true;
-      worker.current?.postMessage({
-        id,
-        layers: doc.layers,
-        settings: doc.settings,
-        sources: doc.sources,
-      });
+      const fail = (message: string) => {
+        if (id !== sequence.current) return;
+        clearTimeout(deadline);
+        worker.current?.terminate();
+        worker.current = null;
+        running.current = false;
+        // A previous field is no longer a valid result for the current controls.
+        setField(null);
+        setError(message);
+        setComputing(false);
+      };
+      try {
+        const instance =
+          worker.current ??
+          new Worker(new URL("./engine/field.worker.ts", import.meta.url), {
+            type: "module",
+          });
+        worker.current = instance;
+        running.current = true;
+        instance.onmessage = (
+          e: MessageEvent<{ id: number; result?: FieldResult; error?: string }>,
+        ) => {
+          if (
+            worker.current !== instance ||
+            e.data.id !== id ||
+            id !== sequence.current
+          )
+            return;
+          if (!e.data.result) {
+            fail(e.data.error || "The field could not be generated.");
+            return;
+          }
+          clearTimeout(deadline);
+          running.current = false;
+          setField(e.data.result);
+          setError("");
+          setComputing(false);
+        };
+        instance.onerror = (e) => {
+          if (worker.current !== instance || !running.current) return;
+          e.preventDefault();
+          fail(
+            e.message ||
+              "The field worker could not run. Change a setting to retry.",
+          );
+        };
+        instance.onmessageerror = () => {
+          if (worker.current === instance && running.current)
+            fail(
+              "The field result could not be read. Change a setting to retry.",
+            );
+        };
+        deadline = setTimeout(() => {
+          fail(
+            "Field generation exceeded two minutes. Reduce the resolution or simplify the layers.",
+          );
+        }, 120000);
+        instance.postMessage({
+          id,
+          layers: doc.layers,
+          settings: doc.settings,
+          sources: doc.sources,
+        });
+      } catch (e) {
+        fail(
+          e instanceof Error ? e.message : "The field worker could not start.",
+        );
+      }
     }, 110);
-    return () => clearTimeout(timer);
+    return () => {
+      clearTimeout(timer);
+      clearTimeout(deadline);
+      // Cancel obsolete work immediately. An idle worker is reused by the next edit.
+      if (running.current) {
+        worker.current?.terminate();
+        worker.current = null;
+        running.current = false;
+      }
+    };
   }, [doc.layers, doc.settings, doc.sources]);
   return { field, computing, error };
 }
@@ -212,43 +293,64 @@ export function generateExport(
   signal?: AbortSignal,
 ): Promise<FieldResult> {
   return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new DOMException("Export cancelled", "AbortError"));
+      return;
+    }
     const worker = new Worker(
       new URL("./engine/field.worker.ts", import.meta.url),
       { type: "module" },
     );
+    let settled = false;
     const stop = () => {
       clearTimeout(timeout);
       worker.terminate();
       signal?.removeEventListener("abort", abort);
+      worker.onmessage = null;
+      worker.onerror = null;
+      worker.onmessageerror = null;
     };
-    const abort = () => {
+    const fail = (error: unknown) => {
+      if (settled) return;
+      settled = true;
       stop();
-      reject(new DOMException("Export cancelled", "AbortError"));
+      reject(error);
     };
-    const timeout = window.setTimeout(() => {
-      stop();
-      reject(new Error("Export exceeded two minutes. Try a lower resolution."));
+    const abort = () =>
+      fail(new DOMException("Export cancelled", "AbortError"));
+    const timeout = setTimeout(() => {
+      fail(new Error("Export exceeded two minutes. Try a lower resolution."));
     }, 120000);
-    worker.onmessage = (event) => {
+    worker.onmessage = (
+      event: MessageEvent<{ result?: FieldResult; error?: string }>,
+    ) => {
+      if (settled) return;
+      if (!event.data.result || event.data.error) {
+        fail(
+          new Error(event.data.error || "The export worker returned no field."),
+        );
+        return;
+      }
+      settled = true;
       stop();
-      event.data.error
-        ? reject(new Error(event.data.error))
-        : resolve(event.data.result);
+      resolve(event.data.result);
     };
     worker.onerror = (event) => {
-      stop();
-      reject(new Error(event.message));
+      event.preventDefault();
+      fail(new Error(event.message || "The export worker could not run."));
     };
+    worker.onmessageerror = () =>
+      fail(new Error("The exported field could not be read."));
     signal?.addEventListener("abort", abort, { once: true });
-    if (signal?.aborted) {
-      abort();
-      return;
+    try {
+      worker.postMessage({
+        id: 1,
+        layers: doc.layers,
+        settings: { ...doc.settings, resolution },
+        sources: doc.sources,
+      });
+    } catch (error) {
+      fail(error);
     }
-    worker.postMessage({
-      id: 1,
-      layers: doc.layers,
-      settings: { ...doc.settings, resolution },
-      sources: doc.sources,
-    });
   });
 }

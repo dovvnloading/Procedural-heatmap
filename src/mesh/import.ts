@@ -14,6 +14,7 @@ const MAX_FILE_BYTES = 120 * 1024 * 1024;
 export function geometryToMesh(geometry: THREE.BufferGeometry, name: string): MeshData {
   const position = geometry.getAttribute('position');
   if (!position || position.count < 3) throw new Error('This file contains no triangle mesh.');
+  if (position.itemSize !== 3) throw new Error('Mesh vertices must contain three coordinates.');
   if (position.count > MAX_VERTICES) throw new Error('This mesh exceeds 1.5 million vertices. Decimate it before importing.');
   const positions = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
@@ -23,12 +24,20 @@ export function geometryToMesh(geometry: THREE.BufferGeometry, name: string): Me
   }
   for (const n of positions) if (!Number.isFinite(n)) throw new Error('The mesh contains invalid vertex coordinates.');
   for (const n of positions) if (Math.abs(n) > 1e12) throw new Error('Mesh coordinates exceed the supported range. Center and rescale the model before importing.');
+  if (geometry.index) {
+    if (geometry.index.count < 3) throw new Error('This file contains no triangle mesh.');
+    for (let i = 0; i < geometry.index.count; i++) {
+      const index = geometry.index.getX(i);
+      if (!Number.isInteger(index) || index < 0 || index >= position.count) throw new Error('The mesh has a face referencing a missing vertex.');
+    }
+  }
   const indices = geometry.index ? new Uint32Array(geometry.index.array) : null;
   if (indices && indices.length > MAX_INDICES) throw new Error('This mesh exceeds 3 million triangles. Decimate it before importing.');
   if ((indices?.length ?? position.count) % 3 !== 0) throw new Error('The input must contain triangulated faces.');
   if (indices) for (const index of indices) if (index >= position.count) throw new Error('The mesh has a face referencing a missing vertex.');
   if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
   const normal = geometry.getAttribute('normal');
+  if (normal.count !== position.count || normal.itemSize !== 3) throw new Error('Mesh normals must match its vertices. Recalculate its normals before importing.');
   const normals = new Float32Array(position.count * 3);
   for (let i = 0; i < position.count; i++) {
     const nx = normal.getX(i), ny = normal.getY(i), nz = normal.getZ(i);
@@ -76,6 +85,19 @@ function flattenScene(scene: THREE.Object3D, name: string): MeshData {
         matrix.multiply(local);
       }
       geometry.applyMatrix4(matrix);
+      // Reflections reverse orientation. Flattening removes the scene matrix,
+      // so retain its front-face orientation in the stored triangle winding.
+      if (matrix.determinant() < 0) {
+        const vertexCount = geometry.getAttribute('position')?.count ?? 0;
+        const indexCount = geometry.index?.count ?? vertexCount;
+        const reversed = new Uint32Array(indexCount);
+        for (let i = 0; i < indexCount; i += 3) {
+          reversed[i] = geometry.index?.getX(i) ?? i;
+          reversed[i + 1] = geometry.index?.getX(i + 2) ?? i + 2;
+          reversed[i + 2] = geometry.index?.getX(i + 1) ?? i + 1;
+        }
+        geometry.setIndex(new THREE.BufferAttribute(reversed, 1));
+      }
       if (!geometry.getAttribute('normal')) geometry.computeVertexNormals();
       parts.push(geometry);
     }
@@ -87,6 +109,10 @@ function flattenScene(scene: THREE.Object3D, name: string): MeshData {
   const hasUvs = parts.every(g => g.getAttribute('uv')?.count === g.getAttribute('position').count);
   const uvs = hasUvs ? new Float32Array(count * 2) : undefined;
   const indexCount = parts.reduce((n, g) => n + (g.index?.count ?? g.getAttribute('position').count), 0);
+  if (indexCount > MAX_INDICES) {
+    for (const geometry of parts) geometry.dispose();
+    throw new Error('This scene exceeds 3 million triangles. Decimate it before importing.');
+  }
   const indices = new Uint32Array(indexCount);
   let vertexOffset = 0, indexOffset = 0;
   for (const geometry of parts) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Activity,
   ArrowDownToLine,
@@ -8,10 +8,7 @@ import {
   ChevronDown,
   CircleHelp,
   Columns2,
-  Command,
-  Crosshair,
   Download,
-  Expand,
   FileJson,
   FolderOpen,
   Grid2X2,
@@ -21,17 +18,14 @@ import {
   LoaderCircle,
   MapPin,
   Maximize2,
-  Minus,
   MousePointer2,
   Mountain,
   Move,
   Plus,
   Redo2,
-  RotateCcw,
   Save,
   Settings2,
   Shuffle,
-  Sparkles,
   Square,
   Undo2,
   Upload,
@@ -43,6 +37,7 @@ import type {
   Appearance,
   FieldLayer,
   FieldPoint,
+  FieldResult,
   LayerParams,
   Projection,
 } from "./types";
@@ -52,14 +47,11 @@ import {
   PRESETS,
   presetDocument,
   uid,
+  type StudioDocument,
 } from "./presets";
 import { useField, useStudio, generateExport } from "./state";
 import { computeField } from "./engine/field";
-import {
-  paletteColor,
-  paletteGradient,
-  renderFieldPixels,
-} from "./engine/palettes";
+import { paletteGradient, renderFieldPixels } from "./engine/palettes";
 import { importPoints, importRaster } from "./io/imports";
 import {
   exportProject,
@@ -84,6 +76,7 @@ import Inspector, { LayerIcon } from "./components/Inspector";
 import {
   IconButton,
   Modal,
+  NumericInput,
   Select,
   Slider,
   Toggle,
@@ -144,18 +137,50 @@ const FORMATS: {
 ];
 
 function Logo() {
+  return <Grid2X2 size={22} strokeWidth={1.8} aria-hidden="true" />;
+}
+
+function ExportPreview({
+  field,
+  appearance,
+}: {
+  field: FieldResult | null;
+  appearance: Appearance;
+}) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    if (!field || !ref.current) return;
+    const size = 192;
+    const values = new Float32Array(size * size);
+    for (let y = 0; y < size; y++) {
+      for (let x = 0; x < size; x++) {
+        const sx = Math.round((x * (field.width - 1)) / (size - 1));
+        const sy = Math.round((y * (field.height - 1)) / (size - 1));
+        values[y * size + x] = field.values[sy * field.width + sx];
+      }
+    }
+    ref.current
+      .getContext("2d")
+      ?.putImageData(
+        new ImageData(
+          new Uint8ClampedArray(
+            renderFieldPixels(values, size, size, appearance),
+          ),
+          size,
+          size,
+        ),
+        0,
+        0,
+      );
+  }, [field, appearance]);
   return (
-    <svg
-      width="29"
-      height="32"
-      viewBox="0 0 38 42"
-      fill="none"
-      aria-hidden="true"
-    >
-      <path d="M19 3C8 3 3 11 3 21s5 18 16 18 16-8 16-18S30 3 19 3Z" />
-      <path d="M19 10c-7 0-10 5-10 11s3 11 10 11 10-5 10-11-3-11-10-11Z" />
-      <path d="M19 17c-3 0-4 2-4 4s1 4 4 4 4-2 4-4-1-4-4-4Z" />
-    </svg>
+    <canvas
+      ref={ref}
+      width={192}
+      height={192}
+      role="img"
+      aria-label="Current field preview"
+    />
   );
 }
 
@@ -198,8 +223,38 @@ function PresetThumb({ id }: { id: string }) {
 }
 
 export default function App() {
-  const { doc, update, undo, redo, canUndo, canRedo, saveStatus, ready } =
-    useStudio();
+  const {
+    doc,
+    update: writeDocument,
+    undo,
+    redo,
+    canUndo,
+    canRedo,
+    saveStatus,
+    ready,
+  } = useStudio();
+  const currentDoc = useRef(doc);
+  currentDoc.current = doc;
+  const update = useCallback(
+    (fn: (d: StudioDocument) => StudioDocument, key?: string) => {
+      writeDocument((previous) => {
+        const next = fn(previous);
+        currentDoc.current = next;
+        return next;
+      }, key);
+    },
+    [writeDocument],
+  );
+  const operation = useRef(0);
+  const bakeController = useRef<AbortController | null>(null);
+  useEffect(
+    () => () => {
+      operation.current++;
+      bakeController.current?.abort();
+      exportController.current?.abort();
+    },
+    [],
+  );
   const { field, computing, error } = useField(doc);
   const [selectedId, setSelectedId] = useState(doc.layers[0]?.id || "");
   const [selectedPoint, setSelectedPoint] = useState<string | null>(null);
@@ -227,7 +282,6 @@ export default function App() {
     [mobilePanel, setMobilePanel] = useState<"inputs" | "canvas" | "controls">(
       "canvas",
     );
-  const [activePreset, setActivePreset] = useState("terrain");
   const [toast, setToast] = useState<{ text: string; kind?: "error" } | null>(
     null,
   );
@@ -380,13 +434,31 @@ export default function App() {
   }
 
   async function applyPreset(id: string) {
+    const request = ++operation.current;
+    bakeController.current?.abort();
+    const controller = new AbortController();
+    bakeController.current = controller;
+    const startedWith = currentDoc.current;
     try {
       const next = presetDocument(id);
       setBusy(id === "curvature" ? "Analyzing surface" : "");
       if (id === "curvature") {
         const mesh = createDemoMesh("torus"),
           projection = mesh.uvs ? "uv" : "xy";
-        const source = await bakeMeshAsync(mesh, "curvature", 512, projection);
+        const source = await bakeMeshAsync(
+          mesh,
+          "curvature",
+          512,
+          projection,
+          controller.signal,
+        );
+        if (request !== operation.current) return;
+        if (currentDoc.current !== startedWith) {
+          notify(
+            "The project changed while the example was loading. Your edits were kept.",
+          );
+          return;
+        }
         next.mesh = mesh;
         next.sources = [source];
         next.layers = [
@@ -405,17 +477,21 @@ export default function App() {
       update(() => next);
       setSelectedId(next.layers[0]?.id || "");
       setSelectedPoint(null);
-      setActivePreset(id);
       setTool("inspect");
       fit();
       setMobilePanel("canvas");
     } catch (e) {
+      if (
+        request !== operation.current ||
+        (e instanceof Error && e.name === "AbortError")
+      )
+        return;
       notify(
         e instanceof Error ? e.message : "Could not open preset.",
         "error",
       );
     } finally {
-      setBusy("");
+      if (request === operation.current) setBusy("");
     }
   }
   function addLayer(type: FieldLayer["type"]) {
@@ -506,6 +582,11 @@ export default function App() {
       );
       return;
     }
+    const request = ++operation.current;
+    bakeController.current?.abort();
+    const controller = new AbortController();
+    bakeController.current = controller;
+    const startedWith = currentDoc.current;
     setBusy(`Baking ${mode}`);
     try {
       await new Promise<void>((resolve) =>
@@ -516,7 +597,15 @@ export default function App() {
         mode,
         Math.min(1024, doc.settings.resolution),
         projection === "triplanar" ? "xy" : projection,
+        controller.signal,
       );
+      if (request !== operation.current) return;
+      if (currentDoc.current !== startedWith) {
+        notify(
+          "The project changed during the bake. Run the bake again to use the current settings.",
+        );
+        return;
+      }
       const layer = makeLayer("curvature", {
         name: `Surface ${mode}`,
         params: { ...DEFAULT_PARAMS, sourceId: source.id },
@@ -531,20 +620,38 @@ export default function App() {
         `${mode.charAt(0).toUpperCase() + mode.slice(1)} baked into a field layer.`,
       );
     } catch (e) {
+      if (
+        request !== operation.current ||
+        (e instanceof Error && e.name === "AbortError")
+      )
+        return;
       notify(
         e instanceof Error ? e.message : "Could not bake surface.",
         "error",
       );
     } finally {
-      setBusy("");
+      if (request === operation.current) setBusy("");
     }
   }
 
   async function handleFiles(files: File[]) {
     if (!files.length) return;
+    const request = ++operation.current;
+    bakeController.current?.abort();
+    exportController.current?.abort();
     setModal(null);
     setProjectMenu(false);
     for (const file of files) {
+      if (request !== operation.current) break;
+      const startedWith = currentDoc.current;
+      const checkImport = () => {
+        if (request !== operation.current)
+          throw new DOMException("Import superseded", "AbortError");
+        if (currentDoc.current !== startedWith)
+          throw new Error(
+            "The project changed during import. Your edits were kept; import the file again.",
+          );
+      };
       setBusy(`Importing ${file.name}`);
       try {
         if (file.size > 128 * 1024 * 1024)
@@ -552,6 +659,7 @@ export default function App() {
         const ext = file.name.split(".").pop()?.toLowerCase() || "";
         if (["obj", "stl", "ply", "glb", "gltf"].includes(ext)) {
           const mesh = await importMesh(file);
+          checkImport();
           update((d) => ({ ...d, mesh, projection: mesh.uvs ? "uv" : "xy" }));
           setView("surface");
           fit();
@@ -560,6 +668,7 @@ export default function App() {
           );
         } else if (["csv", "tsv", "json", "geojson"].includes(ext)) {
           const text = await file.text();
+          checkImport();
           const json = ext === "json" ? JSON.parse(text) : null;
           if (
             json &&
@@ -581,7 +690,6 @@ export default function App() {
               heightScale: hydrated.heightScale,
             }));
             setSelectedId(project.layers[0]?.id || "");
-            setActivePreset("");
             setView(hydrated.mesh ? "surface" : "field");
             fit();
             notify("Project restored, including its source assets.");
@@ -614,6 +722,7 @@ export default function App() {
               name: file.name.replace(/\.[^.]+$/, ""),
               params: { ...DEFAULT_PARAMS, sourceId: source.id },
             });
+          checkImport();
           update((d) => {
             if (d.layers.length >= 64)
               throw new Error("A project supports up to 64 layers.");
@@ -639,13 +748,14 @@ export default function App() {
         }
         setMobilePanel("canvas");
       } catch (e) {
+        if (e instanceof Error && e.name === "AbortError") break;
         notify(
           e instanceof Error ? e.message : `Could not import ${file.name}.`,
           "error",
         );
       }
     }
-    setBusy("");
+    if (request === operation.current) setBusy("");
     if (input.current) input.current.value = "";
   }
 
@@ -654,7 +764,7 @@ export default function App() {
       .trim()
       .replace(/[^a-zA-Z0-9_-]+/g, "-")
       .replace(/^-|-$/g, "")
-      .toLowerCase() || "isofield";
+      .toLowerCase() || "heatmap";
   function saveProject() {
     try {
       downloadBlob(
@@ -669,7 +779,7 @@ export default function App() {
           ],
           { type: "application/json" },
         ),
-        `${safeName()}.isofield.json`,
+        `${safeName()}.heatmap.json`,
       );
       notify("Project downloaded with its source assets.");
     } catch (e) {
@@ -681,11 +791,20 @@ export default function App() {
     setProjectMenu(false);
   }
   function openExport() {
+    if (busy || !ready || !field || error) {
+      if (busy)
+        notify(
+          "Wait for the current import or surface bake to finish before exporting.",
+        );
+      return;
+    }
+    setProjectMenu(false);
     setExportDone(false);
     setExportAsset(null);
     setModal("export");
   }
   async function runExport() {
+    if (busy || !field || error) return;
     exportController.current?.abort();
     const controller = new AbortController();
     exportController.current = controller;
@@ -742,9 +861,10 @@ export default function App() {
         "error",
       );
     } finally {
-      if (exportController.current === controller)
+      if (exportController.current === controller) {
         exportController.current = null;
-      setExporting(false);
+        setExporting(false);
+      }
     }
   }
 
@@ -753,32 +873,43 @@ export default function App() {
     openExport,
     deletePoint,
     deleteLayer,
+    chooseTool,
   });
-  shortcutRef.current = { saveProject, openExport, deletePoint, deleteLayer };
+  shortcutRef.current = {
+    saveProject,
+    openExport,
+    deletePoint,
+    deleteLayer,
+    chooseTool,
+  };
   useEffect(() => {
     const handler = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || modal || !ready) return;
       const el = e.target as HTMLElement;
-      if (
-        ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) ||
-        el.isContentEditable
-      )
+      if (e.key === "Escape" && projectMenu) {
+        e.preventDefault();
+        setProjectMenu(false);
+        document
+          .querySelector<HTMLButtonElement>(".project-menu-button")
+          ?.focus();
         return;
+      }
+      const editable =
+        ["INPUT", "SELECT", "TEXTAREA"].includes(el.tagName) ||
+        el.isContentEditable;
       if (e.metaKey || e.ctrlKey) {
-        if (e.key.toLowerCase() === "z") {
+        const key = e.key.toLowerCase();
+        if (key === "s" || key === "e") {
+          e.preventDefault();
+          if (key === "s") shortcutRef.current.saveProject();
+          else shortcutRef.current.openExport();
+        } else if (key === "z" && !editable) {
           e.preventDefault();
           e.shiftKey ? redo() : undo();
         }
-        if (e.key.toLowerCase() === "s") {
-          e.preventDefault();
-          shortcutRef.current.saveProject();
-        }
-        if (e.key.toLowerCase() === "e") {
-          e.preventDefault();
-          shortcutRef.current.openExport();
-        }
         return;
       }
-      if (modal) return;
+      if (editable) return;
       if (e.key === "Escape") {
         setTool("inspect");
         setSelectedPoint(null);
@@ -786,7 +917,7 @@ export default function App() {
       }
       if (e.key.toLowerCase() === "v") setTool("inspect");
       if (e.key.toLowerCase() === "h") setTool("pan");
-      if (e.key.toLowerCase() === "b") setTool("source");
+      if (e.key.toLowerCase() === "b") shortcutRef.current.chooseTool("source");
       if (e.key.toLowerCase() === "f") fit();
       if (e.key.toLowerCase() === "l") setModal("add");
       if (e.key === "2") setView("field");
@@ -800,17 +931,39 @@ export default function App() {
     };
     document.addEventListener("keydown", handler);
     return () => document.removeEventListener("keydown", handler);
-  }, [modal, undo, redo, selectedPoint]);
+  }, [modal, undo, redo, selectedPoint, ready, projectMenu]);
 
   const visiblePoints = pointLayer?.enabled
     ? pointLayer.points.slice(0, 200)
     : [];
+  if (
+    pointLayer?.enabled &&
+    selectedPoint &&
+    !visiblePoints.some((p) => p.id === selectedPoint)
+  ) {
+    const selectedHandle = pointLayer.points.find(
+      (p) => p.id === selectedPoint,
+    );
+    if (selectedHandle) visiblePoints.push(selectedHandle);
+  }
+  useEffect(() => {
+    if (
+      selectedPoint &&
+      !pointLayer?.points.some((p) => p.id === selectedPoint)
+    )
+      setSelectedPoint(null);
+  }, [pointLayer, selectedPoint]);
+  useEffect(() => {
+    setInspect(null);
+  }, [field, view]);
   const underlay =
     doc.sources.find((s) => s.id === selected?.params.sourceId && s.rgba) ||
     doc.sources.find((s) => s.rgba);
   const fieldView = (
     <FieldViewport
       field={field}
+      computing={computing}
+      fieldError={error}
       appearance={doc.appearance}
       tool={tool}
       points={visiblePoints}
@@ -832,6 +985,8 @@ export default function App() {
   const surfaceView = (
     <SurfaceViewport
       field={field}
+      computing={computing}
+      fieldError={error}
       appearance={doc.appearance}
       mesh={doc.mesh}
       projection={projection}
@@ -877,22 +1032,13 @@ export default function App() {
         hidden
         onChange={(e) => void handleFiles(Array.from(e.target.files || []))}
       />
-      <header className="app-header">
-        <a
-          className="brand"
-          href="./"
-          onClick={(e) => e.preventDefault()}
-          aria-label="Isofield workspace"
-        >
+      <header className="app-header" inert={modal !== null}>
+        <div className="brand" aria-label="Procedural Heatmap">
           <Logo />
-          <span>
-            isofield<span className="brand-dot">01</span>
-            <small>PROCEDURAL FIELD STUDIO</small>
-          </span>
-        </a>
+          <span>Heatmap</span>
+        </div>
         <div className="header-divider" />
         <div className="project-title">
-          <span className="project-eyebrow">WORKSPACE</span>
           <div>
             <input
               aria-label="Project name"
@@ -918,6 +1064,20 @@ export default function App() {
                 onClick={() => setProjectMenu(false)}
               />
               <div className="project-menu">
+                <label className="mobile-project-name">
+                  Project name
+                  <input
+                    aria-label="Rename project"
+                    value={doc.name}
+                    maxLength={60}
+                    onChange={(e) =>
+                      update(
+                        (d) => ({ ...d, name: e.target.value }),
+                        "project-name",
+                      )
+                    }
+                  />
+                </label>
                 <button
                   onClick={() => {
                     void applyPreset("terrain");
@@ -925,7 +1085,7 @@ export default function App() {
                   }}
                 >
                   <Plus size={14} />
-                  New field study
+                  New project
                 </button>
                 <button
                   onClick={() => {
@@ -940,13 +1100,14 @@ export default function App() {
                   <Save size={14} />
                   Save project<kbd>⌘ S</kbd>
                 </button>
-                <span>Projects include source assets.</span>
+                <span>{saveStatus}</span>
               </div>
             </>
           )}
         </div>
         <div
-          className={`save-status ${saveStatus === "Session only" ? "warning" : ""}`}
+          className={`save-status ${saveStatus.startsWith("Session only") || saveStatus.includes("could not") ? "warning" : ""}`}
+          role="status"
         >
           <span />
           {saveStatus}
@@ -968,7 +1129,7 @@ export default function App() {
           <button
             className="button primary"
             onClick={openExport}
-            disabled={!field}
+            disabled={!field || !ready || Boolean(error) || Boolean(busy)}
           >
             <ArrowDownToLine size={15} />
             Export<span className="hide-small"> field</span>
@@ -977,36 +1138,22 @@ export default function App() {
         </div>
       </header>
 
-      <div className="workspace">
-        <aside className="source-panel panel">
+      <div className="workspace" inert={modal !== null}>
+        <aside className="source-panel panel" aria-label="Inputs and examples">
           <div className="panel-heading">
             <span>
-              <Grid2X2 size={14} /> Workspace
+              <FolderOpen size={16} /> Inputs
             </span>
-            <span className="version-tag">01</span>
+            <IconButton label="Import files" onClick={() => setModal("import")}>
+              <Plus size={16} />
+            </IconButton>
           </div>
           <div className="source-scroll">
-            <div className="section-label">
-              <span>INPUT SOURCES</span>
-              <span>
-                {String(1 + doc.sources.length + (doc.mesh ? 1 : 0)).padStart(
-                  2,
-                  "0",
-                )}
-              </span>
-            </div>
-            <div className="source-card procedural">
-              <div className="source-art">
-                <Waves size={23} />
-              </div>
-              <div>
-                <strong>Procedural canvas</strong>
-                <small>
-                  2D scalar field <span>·</span> Float32
-                </small>
-              </div>
-              <span className="source-live" />
-            </div>
+            {!doc.mesh && !doc.sources.length && (
+              <p className="empty-sources">
+                Import an image, mesh, or dataset to combine with your field.
+              </p>
+            )}
             {doc.mesh && (
               <div className="source-card">
                 <div className="source-art mesh">
@@ -1067,53 +1214,34 @@ export default function App() {
               </div>
             ))}
             <button className="import-zone" onClick={() => setModal("import")}>
-              <span className="import-plus">
-                <Plus size={18} />
-              </span>
-              <strong>Bring your own input</strong>
-              <span>Image, mesh, or point data</span>
-              <small>
-                DROP FILES OR BROWSE <ArrowUpRightMini />
-              </small>
+              <Upload size={18} />
+              <span>Import files</span>
+              <small>or drop them anywhere</small>
             </button>
             <div className="section-label presets-heading">
-              <span>STARTING POINTS</span>
-              <span>06</span>
+              <span>Examples</span>
+              <span className="examples-note">replaces project · undoable</span>
             </div>
             <div className="preset-list">
               {PRESETS.map((p) => (
                 <button
                   key={p.id}
-                  className={`preset ${activePreset === p.id ? "active" : ""}`}
+                  className="preset"
                   onClick={() => void applyPreset(p.id)}
                   title={p.description}
                 >
                   <PresetThumb id={p.id} />
                   <span>
                     <strong>{p.name}</strong>
-                    <small>{p.use}</small>
                   </span>
-                  {activePreset === p.id ? (
-                    <span className="preset-active-dot" />
-                  ) : (
-                    <ArrowRight size={12} />
-                  )}
+                  <ArrowRight size={14} />
                 </button>
               ))}
-            </div>
-            <div className="sidebar-note">
-              <span className="local-mark">
-                <Zap size={13} />
-              </span>
-              <div>
-                Made here. Stays here.
-                <small>Your assets are processed on this device.</small>
-              </div>
             </div>
           </div>
           <div className="field-settings">
             <div className="section-label">
-              <span>FIELD SETTINGS</span>
+              <span>Field settings</span>
               <Settings2 size={12} />
             </div>
             <Select
@@ -1136,21 +1264,15 @@ export default function App() {
             <div className="seed-control">
               <label htmlFor="global-seed">Seed</label>
               <div>
-                <input
+                <NumericInput
                   id="global-seed"
-                  type="number"
-                  min="0"
-                  max="2147483647"
+                  min={-2147483648}
+                  max={2147483647}
+                  step={1}
                   value={doc.settings.seed}
-                  onChange={(e) =>
+                  onChange={(seed) =>
                     update(
-                      (d) => ({
-                        ...d,
-                        settings: {
-                          ...d.settings,
-                          seed: Number(e.target.value) | 0,
-                        },
-                      }),
+                      (d) => ({ ...d, settings: { ...d.settings, seed } }),
                       "global-seed",
                     )
                   }
@@ -1200,7 +1322,26 @@ export default function App() {
                   role="tab"
                   aria-label={v.name}
                   aria-selected={view === v.id}
+                  id={`view-tab-${v.id}`}
+                  aria-controls="field-view-panel"
+                  tabIndex={view === v.id ? 0 : -1}
                   className={view === v.id ? "selected" : ""}
+                  onKeyDown={(e) => {
+                    const views: View[] = ["field", "surface", "split"];
+                    let index = views.indexOf(view);
+                    if (e.key === "ArrowRight")
+                      index = (index + 1) % views.length;
+                    else if (e.key === "ArrowLeft")
+                      index = (index + views.length - 1) % views.length;
+                    else if (e.key === "Home") index = 0;
+                    else if (e.key === "End") index = views.length - 1;
+                    else return;
+                    e.preventDefault();
+                    setView(views[index]);
+                    document
+                      .getElementById(`view-tab-${views[index]}`)
+                      ?.focus();
+                  }}
                   onClick={() => setView(v.id as View)}
                 >
                   {v.icon}
@@ -1227,13 +1368,22 @@ export default function App() {
               <IconButton label="Fit view (F)" onClick={fit}>
                 <Maximize2 size={15} />
               </IconButton>
-              <button className="zoom-label" onClick={fit}>
+              <button
+                className="zoom-label"
+                aria-label="Reset zoom and fit view"
+                onClick={fit}
+              >
                 {view === "surface" ? "ORBIT" : `${Math.round(zoom * 100)}%`}
-                <ChevronDown size={10} />
               </button>
             </div>
           </div>
-          <div className={`viewport-area view-${view}`}>
+          <div
+            className={`viewport-area view-${view}`}
+            id="field-view-panel"
+            role="tabpanel"
+            aria-labelledby={`view-tab-${view}`}
+            aria-busy={computing || Boolean(busy)}
+          >
             <div className="viewport-topline">
               <div className="viewport-title">
                 <span
@@ -1241,8 +1391,8 @@ export default function App() {
                 />
                 <strong>
                   {doc.mesh && view !== "field"
-                    ? "SURFACE FIELD"
-                    : "SCALAR FIELD"}
+                    ? doc.mesh.name
+                    : "Scalar field"}
                 </strong>
                 <span className="viewport-title-separator">/</span>
                 <span>{doc.settings.resolution}²</span>
@@ -1252,9 +1402,11 @@ export default function App() {
                   <>
                     <LoaderCircle size={11} className="spinning" /> Updating
                   </>
+                ) : error ? (
+                  "Preview unavailable"
                 ) : (
                   <>
-                    <Check size={11} /> Live preview
+                    <Check size={13} /> Up to date
                   </>
                 )}
               </span>
@@ -1321,11 +1473,11 @@ export default function App() {
                 <>
                   <div className="split-pane">
                     {fieldView}
-                    <span className="split-label">01 / FIELD</span>
+                    <span className="split-label">2D field</span>
                   </div>
                   <div className="split-pane">
                     {surfaceView}
-                    <span className="split-label">02 / SURFACE</span>
+                    <span className="split-label">3D surface</span>
                   </div>
                 </>
               )}
@@ -1393,7 +1545,7 @@ export default function App() {
                 <i />
               </div>
               <span>1.00</span>
-              <small>INTENSITY</small>
+              <small>Value</small>
             </div>
             {error && (
               <div className="field-error" role="alert">
@@ -1412,9 +1564,8 @@ export default function App() {
             <div className="histogram-block">
               <div className="analysis-label">
                 <span>
-                  <Activity size={12} /> VALUE DISTRIBUTION
+                  <Activity size={14} /> Distribution
                 </span>
-                <small>64 BINS</small>
               </div>
               <Histogram field={field} palette={doc.appearance.palette} />
               <div className="histogram-axis">
@@ -1424,12 +1575,12 @@ export default function App() {
               </div>
             </div>
             <div className="stat-block">
-              <span>MEAN</span>
+              <span>Mean</span>
               <strong>{field ? field.stats.mean.toFixed(3) : "—"}</strong>
               <small>field intensity</small>
             </div>
             <div className="stat-block">
-              <span>COVERAGE</span>
+              <span>Coverage</span>
               <strong>
                 {field ? (field.stats.active * 100).toFixed(1) : "—"}
                 <em>%</em>
@@ -1437,7 +1588,7 @@ export default function App() {
               <small>above 0.50</small>
             </div>
             <div className="stat-block inspect-stat">
-              <span>{inspect ? "SAMPLE" : "DEVIATION"}</span>
+              <span>{inspect ? "Sample" : "Deviation"}</span>
               <strong>
                 {inspect
                   ? inspect.value.toFixed(3)
@@ -1475,8 +1626,13 @@ export default function App() {
           onBake={(mode) => void bake(mode)}
         />
       </div>
-      <nav className="mobile-nav" aria-label="Workspace panels">
+      <nav
+        className="mobile-nav"
+        aria-label="Workspace panels"
+        inert={modal !== null}
+      >
         <button
+          aria-pressed={mobilePanel === "inputs"}
           className={mobilePanel === "inputs" ? "selected" : ""}
           onClick={() => setMobilePanel("inputs")}
         >
@@ -1484,6 +1640,7 @@ export default function App() {
           Inputs
         </button>
         <button
+          aria-pressed={mobilePanel === "canvas"}
           className={mobilePanel === "canvas" ? "selected" : ""}
           onClick={() => setMobilePanel("canvas")}
         >
@@ -1491,6 +1648,7 @@ export default function App() {
           Canvas
         </button>
         <button
+          aria-pressed={mobilePanel === "controls"}
           className={mobilePanel === "controls" ? "selected" : ""}
           onClick={() => setMobilePanel("controls")}
         >
@@ -1498,11 +1656,14 @@ export default function App() {
           Controls
         </button>
       </nav>
-      <footer className="statusbar">
+      <footer
+        className={`statusbar ${saveStatus.startsWith("Session only") ? "has-save-warning" : ""}`}
+        inert={modal !== null}
+      >
         <div>
           <span className={`status-dot ${computing ? "working" : ""}`} />
           <span>
-            {computing ? "COMPUTING" : error ? "FIELD ERROR" : "ENGINE READY"}
+            {computing ? "Computing" : error ? "Field error" : "Ready"}
           </span>
           <span className="status-divider" />
           {field && (
@@ -1514,22 +1675,38 @@ export default function App() {
           )}
           <span className="status-divider" />
           <span>
-            {doc.layers.filter((l) => l.enabled).length} ACTIVE LAYERS
+            {doc.layers.filter((l) => l.enabled).length} active{" "}
+            {doc.layers.filter((l) => l.enabled).length === 1
+              ? "layer"
+              : "layers"}
           </span>
         </div>
         <div>
+          {saveStatus.startsWith("Session only") && (
+            <button
+              className="storage-warning"
+              aria-label="Save project copy"
+              onClick={saveProject}
+            >
+              <Download size={12} />
+              Not saved · Download project
+            </button>
+          )}
           <span className="status-shortcuts">
             <kbd>V</kbd> Inspect <kbd>B</kbd> Influence <kbd>F</kbd> Fit
           </span>
           <span className="status-divider" />
           <button onClick={() => setModal("help")}>
-            ISOFIELD <span>1.0</span>
+            Shortcuts <kbd>?</kbd>
           </button>
         </div>
       </footer>
 
       {toast && (
-        <div className={`toast ${toast.kind || ""}`} role="status">
+        <div
+          className={`toast ${toast.kind || ""}`}
+          role={toast.kind === "error" ? "alert" : "status"}
+        >
           {toast.kind === "error" ? (
             <Activity size={15} />
           ) : (
@@ -1547,17 +1724,13 @@ export default function App() {
       {dragging && (
         <div className="drop-overlay">
           <Upload size={36} />
-          <h2>Drop into your workspace</h2>
-          <p>Images · 3D meshes · point data · Isofield projects</p>
+          <h2>Import files</h2>
+          <p>Images · 3D meshes · point data · projects</p>
         </div>
       )}
 
       {modal === "add" && (
-        <Modal
-          title="Add a field layer"
-          eyebrow="COMPOSE YOUR SIGNAL"
-          onClose={() => setModal(null)}
-        >
+        <Modal title="Add a field layer" onClose={() => setModal(null)}>
           <p className="modal-intro">
             Every layer adds a controllable signal. Combine them to build the
             field you need.
@@ -1612,19 +1785,17 @@ export default function App() {
       )}
 
       {modal === "import" && (
-        <Modal
-          title="Bring your world into the field."
-          eyebrow="IMPORT ASSET"
-          onClose={() => setModal(null)}
-          wide
-        >
+        <Modal title="Import files" onClose={() => setModal(null)} wide>
           <div
             className="import-dialog-zone"
             onClick={() => input.current?.click()}
             role="button"
             tabIndex={0}
             onKeyDown={(e) => {
-              if (e.key === "Enter" || e.key === " ") input.current?.click();
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                input.current?.click();
+              }
             }}
           >
             <Upload size={28} />
@@ -1666,7 +1837,7 @@ export default function App() {
           <div className="import-foot">
             <span>
               <Zap size={13} />
-              Everything stays on your device.
+              Files are processed on this device.
             </span>
             <button
               onClick={() =>
@@ -1677,7 +1848,7 @@ export default function App() {
                     ],
                     { type: "text/csv" },
                   ),
-                  "isofield-points-example.csv",
+                  "heatmap-points-example.csv",
                 )
               }
             >
@@ -1709,8 +1880,7 @@ export default function App() {
 
       {modal === "export" && (
         <Modal
-          title="Take your field further."
-          eyebrow="EXPORT FIELD"
+          title="Export field"
           onClose={() => {
             exportController.current?.abort();
             setModal(null);
@@ -1722,11 +1892,13 @@ export default function App() {
               {FORMATS.map((f) => (
                 <button
                   className={`export-option ${exportFormat === f.id ? "selected" : ""}`}
+                  aria-pressed={exportFormat === f.id}
                   key={f.id}
                   disabled={exporting}
                   onClick={() => {
                     setExportFormat(f.id);
                     setExportDone(false);
+                    setExportAsset(null);
                   }}
                 >
                   <span className="radio-indicator">
@@ -1741,17 +1913,28 @@ export default function App() {
               ))}
             </div>
             <div className="export-settings">
-              <div
-                className="export-preview"
-                style={{
-                  background: paletteGradient(doc.appearance.palette, "145deg"),
-                }}
-              >
-                <Waves size={45} />
-                <span>{doc.name || "Untitled field"}</span>
-                <small>
-                  {doc.layers.length} layers · seed {doc.settings.seed}
-                </small>
+              <div className="export-preview">
+                <ExportPreview
+                  field={field}
+                  appearance={
+                    exportFormat === "gray" || exportFormat === "png16"
+                      ? {
+                          ...doc.appearance,
+                          palette: "mono",
+                          contours: false,
+                          shade: false,
+                          opacity: 1,
+                        }
+                      : doc.appearance
+                  }
+                />
+                <div>
+                  <strong>{doc.name || "Untitled field"}</strong>
+                  <small>
+                    Current field · {doc.settings.resolution} ×{" "}
+                    {doc.settings.resolution}
+                  </small>
+                </div>
               </div>
               <Select
                 label="Export resolution"
@@ -1789,9 +1972,9 @@ export default function App() {
                           : "Exports the field with your palette, isolines, and relief. Source imagery, grid, and influence handles are excluded."}
               </p>
               <div className="export-meta">
-                <span>RANGE</span>
+                <span>Output range</span>
                 <strong>0.000 → 1.000</strong>
-                <span>DESTINATION</span>
+                <span>Destination</span>
                 <strong>Local download</strong>
               </div>
             </div>
@@ -1821,9 +2004,19 @@ export default function App() {
                   Download file
                 </a>
               )}
+              {exporting && (
+                <button
+                  className="button secondary"
+                  onClick={() => exportController.current?.abort()}
+                >
+                  Cancel
+                </button>
+              )}
               <button
                 className="button primary"
-                disabled={exporting || !field}
+                disabled={
+                  exporting || !field || Boolean(error) || Boolean(busy)
+                }
                 onClick={() => void runExport()}
               >
                 {exporting ? (
@@ -1844,12 +2037,7 @@ export default function App() {
       )}
 
       {modal === "help" && (
-        <Modal
-          title="A field is a starting point."
-          eyebrow="ISOFIELD / WORKSPACE GUIDE"
-          onClose={() => setModal(null)}
-          wide
-        >
+        <Modal title="Help & shortcuts" onClose={() => setModal(null)} wide>
           <div className="guide-intro">
             <Logo />
             <p>
@@ -1933,13 +2121,6 @@ export default function App() {
   );
 }
 
-function ArrowUpRightMini() {
-  return (
-    <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
-      <path d="M3 9 9 3M3 3h6v6" stroke="currentColor" strokeWidth="1.2" />
-    </svg>
-  );
-}
 function SlidersIcon() {
   return <Settings2 size={16} />;
 }

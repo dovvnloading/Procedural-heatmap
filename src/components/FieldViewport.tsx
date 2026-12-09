@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { Crosshair, Move, Plus } from "lucide-react";
 import type {
   Appearance,
@@ -11,6 +11,8 @@ import { sampleField } from "../engine/field";
 
 export interface FieldViewportProps {
   field: FieldResult | null;
+  computing?: boolean;
+  fieldError?: string;
   appearance: Appearance;
   tool: string;
   points: FieldPoint[];
@@ -26,8 +28,14 @@ export interface FieldViewportProps {
   underlay?: RasterSource;
 }
 
+const clamp = (value: number) => Math.max(0, Math.min(1, value));
+const clampZoom = (value: number) => Math.max(0.4, Math.min(5, value));
+type Sample = { x: number; y: number; value: number };
+
 export default function FieldViewport({
   field,
+  computing = !field,
+  fieldError,
   appearance,
   tool,
   points,
@@ -45,64 +53,146 @@ export default function FieldViewport({
   const canvas = useRef<HTMLCanvasElement>(null),
     frame = useRef<HTMLDivElement>(null),
     viewport = useRef<HTMLDivElement>(null);
+  const hintId = useId();
   const [pan, setPan] = useState({ x: 0, y: 0 });
-  const [pointer, setPointer] = useState<{
-    x: number;
-    y: number;
-    value: number;
-  } | null>(null);
+  const [pointer, setPointer] = useState<Sample | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const pointerRef = useRef<Sample | null>(null);
   const drag = useRef<{
+    pointerId: number;
     id?: string;
     startX: number;
     startY: number;
     x: number;
     y: number;
   } | null>(null);
-  const latest = useRef({ zoom, onZoom });
-  latest.current = { zoom, onZoom };
+  const latest = useRef({ zoom, pan, onZoom, onInspect });
+  latest.current = { zoom, pan, onZoom, onInspect };
+
+  function inspectAt(x: number, y: number, announce = false) {
+    if (!field) return;
+    const sample = {
+      x: clamp(x),
+      y: clamp(y),
+      value: sampleField(
+        field.values,
+        field.width,
+        field.height,
+        clamp(x),
+        clamp(y),
+      ),
+    };
+    pointerRef.current = sample;
+    setPointer(sample);
+    onInspect(sample);
+    if (announce)
+      setAnnouncement(
+        `x ${sample.x.toFixed(3)}, y ${sample.y.toFixed(3)}, value ${sample.value.toFixed(3)}`,
+      );
+  }
+
+  function clearInspection() {
+    pointerRef.current = null;
+    setPointer(null);
+    onInspect(null);
+  }
+
   useEffect(() => {
     setPan({ x: 0, y: 0 });
+    drag.current = null;
   }, [resetKey]);
+
   useEffect(() => {
     const element = viewport.current;
     const handler = (e: WheelEvent) => {
       e.preventDefault();
-      latest.current.onZoom(
-        Math.max(
-          0.4,
-          Math.min(5, latest.current.zoom * Math.exp(-e.deltaY * 0.0015)),
-        ),
-      );
+      const current = latest.current;
+      const delta =
+        e.deltaY *
+        (e.deltaMode === 1
+          ? 16
+          : e.deltaMode === 2
+            ? element?.clientHeight || 600
+            : 1);
+      const nextZoom = clampZoom(current.zoom * Math.exp(-delta * 0.0015));
+      const bounds = element?.getBoundingClientRect();
+      if (bounds) {
+        // Keep the field location under the pointer fixed while zooming.
+        const ratio = nextZoom / current.zoom;
+        const x = e.clientX - bounds.left - bounds.width / 2;
+        const y = e.clientY - bounds.top - bounds.height / 2;
+        const nextPan = {
+          x: x - (x - current.pan.x) * ratio,
+          y: y - (y - current.pan.y) * ratio,
+        };
+        latest.current = { ...current, zoom: nextZoom, pan: nextPan };
+        setPan(nextPan);
+      }
+      current.onZoom(nextZoom);
     };
     element?.addEventListener("wheel", handler, { passive: false });
     return () => element?.removeEventListener("wheel", handler);
   }, []);
+
   useEffect(() => {
-    if (!field || !canvas.current) return;
+    const current = pointerRef.current;
+    if (field && current) {
+      const sample = {
+        ...current,
+        value: sampleField(
+          field.values,
+          field.width,
+          field.height,
+          current.x,
+          current.y,
+        ),
+      };
+      pointerRef.current = sample;
+      setPointer(sample);
+      latest.current.onInspect(sample);
+    } else if (!field) {
+      pointerRef.current = null;
+      setPointer(null);
+      latest.current.onInspect(null);
+    }
+  }, [field]);
+
+  useEffect(() => () => latest.current.onInspect(null), []);
+
+  useEffect(() => {
+    if (!canvas.current) return;
     const c = canvas.current;
+    if (!field) {
+      c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+      frame.current?.style.removeProperty("--tile");
+      return;
+    }
     c.width = field.width;
     c.height = field.height;
-    const ctx = c.getContext("2d")!;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
     if (underlay?.rgba && appearance.opacity < 1) {
       const back = document.createElement("canvas");
       back.width = underlay.width;
       back.height = underlay.height;
-      back
-        .getContext("2d")!
-        .putImageData(
-          new ImageData(
-            new Uint8ClampedArray(underlay.rgba),
-            underlay.width,
-            underlay.height,
-          ),
-          0,
-          0,
-        );
+      const backContext = back.getContext("2d");
+      if (!backContext) return;
+      backContext.putImageData(
+        new ImageData(
+          new Uint8ClampedArray(underlay.rgba),
+          underlay.width,
+          underlay.height,
+        ),
+        0,
+        0,
+      );
       ctx.drawImage(back, 0, 0, c.width, c.height);
       const heat = document.createElement("canvas");
       heat.width = c.width;
       heat.height = c.height;
-      heat.getContext("2d")!.putImageData(
+      const heatContext = heat.getContext("2d");
+      if (!heatContext) return;
+      heatContext.putImageData(
         new ImageData(
           new Uint8ClampedArray(
             renderFieldPixels(field.values, field.width, field.height, {
@@ -123,10 +213,12 @@ export default function FieldViewport({
       ctx.putImageData(
         new ImageData(
           new Uint8ClampedArray(
-            renderFieldPixels(field.values, field.width, field.height, {
-              ...appearance,
-              opacity: 1,
-            }),
+            renderFieldPixels(
+              field.values,
+              field.width,
+              field.height,
+              appearance,
+            ),
           ),
           field.width,
           field.height,
@@ -137,23 +229,38 @@ export default function FieldViewport({
     }
     if (repeat && frame.current)
       frame.current.style.setProperty("--tile", `url(${c.toDataURL()})`);
+    else frame.current?.style.removeProperty("--tile");
   }, [field, appearance, underlay, repeat]);
+
   function coords(e: React.PointerEvent) {
     const r = canvas.current?.getBoundingClientRect();
-    if (!r) return { x: 0, y: 0 };
+    if (!r || !r.width || !r.height) return { x: 0.5, y: 0.5 };
     return {
-      x: Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - r.top) / r.height)),
+      x: clamp((e.clientX - r.left) / r.width),
+      y: clamp((e.clientY - r.top) / r.height),
     };
   }
+
+  function stopDrag(e: React.PointerEvent) {
+    if (drag.current?.pointerId !== e.pointerId) return;
+    drag.current = null;
+    if (viewport.current?.hasPointerCapture(e.pointerId))
+      viewport.current.releasePointerCapture(e.pointerId);
+  }
+
   return (
     <div
       className={`field-viewport tool-${tool} ${appearance.grid ? "with-grid" : ""}`}
       ref={viewport}
+      aria-busy={computing}
       onPointerDown={(e) => {
-        if (tool === "pan" || e.button === 1) {
+        if (drag.current || !e.isPrimary) return;
+        if ((tool === "pan" && e.button === 0) || e.button === 1) {
           e.preventDefault();
+          clearInspection();
+          canvas.current?.focus({ preventScroll: true });
           drag.current = {
+            pointerId: e.pointerId,
             startX: e.clientX,
             startY: e.clientY,
             x: pan.x,
@@ -163,27 +270,24 @@ export default function FieldViewport({
         }
       }}
       onPointerMove={(e) => {
-        if (drag.current) {
-          if (drag.current.id) {
-            const p = coords(e);
-            onMovePoint(drag.current.id, p.x, p.y);
-          } else
-            setPan({
-              x: drag.current.x + e.clientX - drag.current.startX,
-              y: drag.current.y + e.clientY - drag.current.startY,
-            });
+        const current = drag.current;
+        if (!current || current.pointerId !== e.pointerId) return;
+        if (current.id) {
+          const p = coords(e);
+          onMovePoint(current.id, p.x, p.y);
+        } else {
+          setPan({
+            x: current.x + e.clientX - current.startX,
+            y: current.y + e.clientY - current.startY,
+          });
         }
       }}
-      onPointerUp={() => {
-        drag.current = null;
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
+      onPointerUp={stopDrag}
+      onPointerCancel={stopDrag}
+      onLostPointerCapture={(e) => {
+        if (drag.current?.pointerId === e.pointerId) drag.current = null;
       }}
     >
-      <div className="domain-label">
-        NORMALIZED DOMAIN <span>XY</span>
-      </div>
       <div
         className="field-frame"
         ref={frame}
@@ -191,52 +295,100 @@ export default function FieldViewport({
           transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
         }}
       >
-        <div className="ruler ruler-x">
+        <div className="ruler ruler-x" aria-hidden="true">
           {[0, 0.25, 0.5, 0.75, 1].map((n) => (
             <span key={n}>{n.toFixed(2)}</span>
           ))}
         </div>
-        <div className="ruler ruler-y">
+        <div className="ruler ruler-y" aria-hidden="true">
           {[0, 0.25, 0.5, 0.75, 1].map((n) => (
             <span key={n}>{n.toFixed(2)}</span>
           ))}
         </div>
-        {repeat && <div className="repeated-field" />}
-        <div className="canvas-corners" />
+        {repeat && <div className="repeated-field" aria-hidden="true" />}
         <canvas
           ref={canvas}
           role="img"
-          aria-label="Generated procedural scalar field. Use the influence tool to place heat sources."
-          onPointerMove={(e) => {
-            if (!field || drag.current) return;
-            const p = coords(e),
-              value = sampleField(
-                field.values,
-                field.width,
-                field.height,
-                p.x,
-                p.y,
+          tabIndex={0}
+          aria-label={`Procedural field. ${tool === "source" ? "Arrow keys position the source; Enter places it." : tool === "pan" ? "Arrow keys pan the view." : "Arrow keys inspect field values."} Plus and minus zoom; zero resets the view.`}
+          aria-describedby={hintId}
+          aria-keyshortcuts="ArrowUp ArrowDown ArrowLeft ArrowRight + - 0 Enter"
+          onFocus={() => {
+            if (tool !== "pan" && !pointerRef.current)
+              inspectAt(0.5, 0.5, true);
+          }}
+          onBlur={clearInspection}
+          onKeyDown={(e) => {
+            if (e.ctrlKey || e.metaKey || e.altKey) return;
+            if (
+              ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
+                e.key,
+              )
+            ) {
+              e.preventDefault();
+              const dx =
+                e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+              const dy =
+                e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+              if (tool === "pan") {
+                const distance = e.shiftKey ? 96 : 24;
+                setPan((current) => ({
+                  x: current.x + dx * distance,
+                  y: current.y + dy * distance,
+                }));
+              } else {
+                const current = pointerRef.current ?? { x: 0.5, y: 0.5 };
+                const stepX = e.shiftKey
+                  ? 0.05
+                  : 1 / Math.max(1, (field?.width ?? 101) - 1);
+                const stepY = e.shiftKey
+                  ? 0.05
+                  : 1 / Math.max(1, (field?.height ?? 101) - 1);
+                inspectAt(current.x + dx * stepX, current.y + dy * stepY, true);
+              }
+            } else if (["+", "=", "-", "_"].includes(e.key)) {
+              e.preventDefault();
+              onZoom(
+                clampZoom(
+                  zoom * (e.key === "+" || e.key === "=" ? 1.1 : 1 / 1.1),
+                ),
               );
-            setPointer({ ...p, value });
-            onInspect({ ...p, value });
-          }}
-          onPointerLeave={() => {
-            setPointer(null);
-            onInspect(null);
-          }}
-          onPointerDown={(e) => {
-            if (e.button === 0 && tool === "source") {
-              const p = coords(e);
-              onPoint(p.x, p.y);
+            } else if (e.key === "0" || e.key === "Home") {
+              e.preventDefault();
+              setPan({ x: 0, y: 0 });
+              onZoom(1);
+            } else if (
+              (e.key === "Enter" || e.key === " ") &&
+              tool === "source"
+            ) {
+              e.preventDefault();
+              if (e.repeat) return;
+              const current = pointerRef.current ?? { x: 0.5, y: 0.5 };
+              onPoint(current.x, current.y);
             }
           }}
+          onPointerMove={(e) => {
+            if (!field || drag.current || tool === "pan") return;
+            const p = coords(e);
+            inspectAt(p.x, p.y);
+          }}
+          onPointerLeave={clearInspection}
+          onPointerDown={(e) => {
+            if (e.button !== 0 || !e.isPrimary || tool === "pan") return;
+            e.currentTarget.focus({ preventScroll: true });
+            const p = coords(e);
+            inspectAt(p.x, p.y);
+            if (tool === "source") onPoint(p.x, p.y);
+          }}
         />
-        {appearance.grid && <div className="field-grid" />}
+        {appearance.grid && <div className="field-grid" aria-hidden="true" />}
         {!repeat &&
           points.map((point, i) => (
             <button
+              type="button"
               key={point.id}
-              aria-label={`Influence ${i + 1}; drag to move`}
+              aria-label={`Source ${i + 1}, x ${point.x.toFixed(2)}, y ${point.y.toFixed(2)}. Drag or use arrow keys to move.`}
+              aria-pressed={selectedPoint === point.id}
               className={`source-point ${selectedPoint === point.id ? "selected" : ""}`}
               style={
                 {
@@ -245,8 +397,11 @@ export default function FieldViewport({
                   "--inv-zoom": 1 / zoom,
                 } as React.CSSProperties
               }
-              onClick={() => onSelectPoint(point.id)}
+              onClick={() => {
+                if (tool !== "pan") onSelectPoint(point.id);
+              }}
               onKeyDown={(e) => {
+                if (e.ctrlKey || e.metaKey || e.altKey) return;
                 if (
                   ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(
                     e.key,
@@ -257,37 +412,39 @@ export default function FieldViewport({
                   onSelectPoint(point.id);
                   onMovePoint(
                     point.id,
-                    Math.max(
-                      0,
-                      Math.min(
-                        1,
-                        point.x +
-                          (e.key === "ArrowRight"
-                            ? delta
-                            : e.key === "ArrowLeft"
-                              ? -delta
-                              : 0),
-                      ),
+                    clamp(
+                      point.x +
+                        (e.key === "ArrowRight"
+                          ? delta
+                          : e.key === "ArrowLeft"
+                            ? -delta
+                            : 0),
                     ),
-                    Math.max(
-                      0,
-                      Math.min(
-                        1,
-                        point.y +
-                          (e.key === "ArrowDown"
-                            ? delta
-                            : e.key === "ArrowUp"
-                              ? -delta
-                              : 0),
-                      ),
+                    clamp(
+                      point.y +
+                        (e.key === "ArrowDown"
+                          ? delta
+                          : e.key === "ArrowUp"
+                            ? -delta
+                            : 0),
                     ),
                   );
                 }
               }}
               onPointerDown={(e) => {
+                if (
+                  e.button !== 0 ||
+                  !e.isPrimary ||
+                  tool === "pan" ||
+                  drag.current
+                )
+                  return;
                 e.stopPropagation();
+                e.currentTarget.focus({ preventScroll: true });
+                clearInspection();
                 onSelectPoint(point.id);
                 drag.current = {
+                  pointerId: e.pointerId,
                   id: point.id,
                   startX: e.clientX,
                   startY: e.clientY,
@@ -297,16 +454,17 @@ export default function FieldViewport({
                 viewport.current?.setPointerCapture(e.pointerId);
               }}
             >
-              <span className="point-ring" />
-              <Plus size={13} />
-              <span className="point-label">
-                {String(i + 1).padStart(2, "0")}
+              <span className="point-ring" aria-hidden="true" />
+              <Plus size={13} aria-hidden="true" />
+              <span className="point-label" aria-hidden="true">
+                {i + 1}
               </span>
             </button>
           ))}
-        {pointer && tool === "inspect" && !repeat && (
+        {pointer && tool !== "pan" && !repeat && (
           <div
             className="inspect-cross"
+            aria-hidden="true"
             style={
               {
                 left: `${pointer.x * 100}%`,
@@ -320,24 +478,48 @@ export default function FieldViewport({
           </div>
         )}
         {!field && (
-          <div className="field-loading">
-            <span className="spinner" />
-            Generating field
+          <div className="field-loading" role="status">
+            {computing && !fieldError && (
+              <span className="spinner" aria-hidden="true" />
+            )}
+            {fieldError
+              ? "Field unavailable"
+              : computing
+                ? "Generating field"
+                : "No field to display"}
           </div>
         )}
       </div>
-      <div className="viewport-hint">
+      <span
+        role="status"
+        aria-live="polite"
+        style={{
+          position: "absolute",
+          width: 1,
+          height: 1,
+          padding: 0,
+          overflow: "hidden",
+          clipPath: "inset(50%)",
+          whiteSpace: "nowrap",
+        }}
+      >
+        {announcement}
+      </span>
+      <div className="viewport-hint" id={hintId}>
         {tool === "source" ? (
           <>
-            <Plus size={12} /> Click to add influence · drag a point to move
+            <Plus size={12} aria-hidden="true" />
+            Click to add a source · Drag to move
           </>
         ) : tool === "pan" ? (
           <>
-            <Move size={12} /> Drag to pan · scroll to zoom
+            <Move size={12} aria-hidden="true" />
+            Drag to pan · Scroll to zoom
           </>
         ) : (
           <>
-            <Crosshair size={12} /> Hover to inspect · scroll to zoom
+            <Crosshair size={12} aria-hidden="true" />
+            Hover to inspect · Scroll to zoom
           </>
         )}
       </div>

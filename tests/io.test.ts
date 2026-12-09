@@ -43,6 +43,9 @@ test('Point parser rejects malformed, nonfinite, unsupported, and excessive inpu
   assert.throws(() => importPoints('{"type":"Polygon","coordinates":[]}'), /Only GeoJSON/);
   assert.throws(() => importPoints('x,y\n"2,3'), /unclosed/);
   assert.throws(() => importPoints(JSON.stringify(Array.from({ length: 10001 }, () => [0, 0]))), /at most/);
+  for (const x of [[], [0.25], {}, false]) {
+    assert.throws(() => importPoints(JSON.stringify([{ x, y: 0.5 }])), /finite number/);
+  }
 });
 
 test('SVG import only allows local references and raster data URLs', () => {
@@ -73,6 +76,20 @@ test('Project reader validates sample lengths and references before opening', ()
   assert.throws(() => parseProject(JSON.stringify({ ...base, sources: [{ id: 'bad', name: 'bad', width: 2, height: 2, data: [0] }] })), /sample count/);
   const missing = structuredClone(base); missing.layers[0].params.sourceId = 'missing';
   assert.throws(() => parseProject(JSON.stringify(missing)), /source.*missing/i);
+  const duplicate = structuredClone(base);
+  duplicate.layers[0].points = [
+    { id: 'same', x: .2, y: .3, radius: .15, strength: 1 },
+    { id: 'same', x: .6, y: .7, radius: .15, strength: 1 },
+  ];
+  assert.throws(() => parseProject(JSON.stringify(duplicate)), /Point IDs must be unique/);
+});
+
+test('Project reader rejects faceless and collapsed meshes', () => {
+  const base = serializeProject(presetDocument('terrain'));
+  const mesh = { name: 'invalid', positions: [0, 0, 0, 1, 0, 0, 0, 1, 0], indices: [] };
+  assert.throws(() => parseProject(JSON.stringify({ ...base, mesh })), /complete triangle/);
+  assert.throws(() => parseProject(JSON.stringify({ ...base, mesh: { ...mesh, positions: [0, 0, 0], indices: [0, 0, 0] } })), /three complete/);
+  assert.throws(() => parseProject(JSON.stringify({ ...base, mesh: { ...mesh, positions: new Array(9).fill(0), indices: [0, 1, 2] } })), /same point/);
 });
 
 test('Project saving supports imported filenames and an unfinished layer rename', () => {
@@ -146,4 +163,14 @@ test('SVG contours intersect a linear ramp at the correct field coordinate', asy
   assert.match(svg, /data-value="0.500000"/);
   assert.match(svg, /M0\.5,0L0\.5,1/);
   assert.match(svg, /viewBox="0 0 1 1"/);
+});
+
+test('SVG saddle topology follows the bilinear determinant when the arithmetic center disagrees', async () => {
+  // Top-left and bottom-right are high. Their arithmetic mean is above .5,
+  // but the bilinear saddle is below it: the two high islands stay separate.
+  const svg = await exportContoursSVG(field(2, 2, [.9, .29, .29, .53]), 1).text();
+  assert.match(svg, /M0,0\.656L0\.656,0M1,0\.875L0\.875,1/);
+  // Invert the same samples: the isoline geometry must remain unchanged.
+  const inverted = await exportContoursSVG(field(2, 2, [.1, .71, .71, .47]), 1).text();
+  assert.match(inverted, /M0,0\.656L0\.656,0M1,0\.875L0\.875,1/);
 });

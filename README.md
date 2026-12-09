@@ -1,22 +1,18 @@
-# Isofield
+# Procedural Heatmap
 
-**A procedural field studio for images, meshes, and spatial data.**
+Create, combine, inspect, and export scalar fields from procedural noise, images, meshes, and weighted points. Edit the field in 2D, inspect it on a 3D surface, and export textures, contours, numeric samples, or geometry. The app runs in your browser and deploys as a static GitHub Pages site.
 
-Isofield turns scalar fields into a visual authoring workflow: combine procedural signals, place weighted sources, inspect the result in 2D and 3D, and export maps for a game engine, material pipeline, or further analysis. The application runs entirely in your browser and deploys as a static GitHub Pages site.
+[Open Procedural Heatmap](https://dovvnloading.github.io/Procedural-heatmap/)
 
-**[Launch Isofield](https://dovvnloading.github.io/Procedural-heatmap/)**
-
-![Isofield surface workspace with a curvature signal on a torus knot](docs/isofield-surface.jpg)
-
-## What you can build
+## Features
 
 - **Terrain and placement masks:** seeded fractal noise, ridged noise, billow noise, cellular distances, domain warping, and seamless procedural tiles.
 - **Proximity fields:** weighted source points with Gaussian, linear, inverse, or nearest-distance falloff. Import coordinates or author points directly on the field.
 - **Image-driven signals:** image luminance, red, green, blue, and alpha channels as composable scalar inputs.
-- **Surface studies:** load a triangle mesh, map fields using its UVs or an XY/XZ/YZ planar projection, and bake geometric curvature, height, or slope signals.
-- **Reusable compositions:** independent layers with visibility, opacity, and normal/add/multiply/screen/max/min/subtract blending, followed by normalization, range mapping, inversion, and gamma.
+- **Mesh fields:** load a triangle mesh, map fields using its UVs or an XY/XZ/YZ planar projection, and bake geometric curvature, height, or slope signals.
+- **Layer compositing:** independent layers with visibility, opacity, and normal/add/multiply/screen/max/min/subtract blending, followed by normalization, range mapping, inversion, and gamma.
 
-The studio includes a 2D preview, orbitable 3D surface, signal distribution and statistics, selectable palettes, contour overlays, undo/redo, local autosave, and portable project files. Palette changes and preview lighting do not change the underlying scalar data.
+The workspace includes a 2D preview, orbitable 3D surface, signal distribution and statistics, selectable palettes, contour overlays, undo/redo, local autosave, and portable project files. Palette changes and preview lighting do not change the underlying scalar data.
 
 ## Run locally
 
@@ -41,7 +37,7 @@ The build produces `dist/`. It contains only static files; no API keys, server r
 
 1. Open the repository's **Settings → Pages**.
 2. Under **Build and deployment**, set **Source** to **GitHub Actions**.
-3. Push to `main`, or run **Deploy Isofield to GitHub Pages** from the Actions tab.
+3. Push to `main`, or run the Pages deployment workflow from the **Actions** tab.
 4. Open the deployment URL shown by the successful workflow.
 
 The workflow installs locked dependencies, runs the tests, type-checks the application, builds `dist/`, and publishes the Pages artifact. Pull requests run verification without publishing. A successful build is distinct from a successful deployment; Pages must be enabled in repository settings before the publish job can run.
@@ -57,7 +53,9 @@ See GitHub's [custom Pages workflow documentation](https://docs.github.com/en/pa
 | Images | PNG, JPEG, WebP, SVG, AVIF, BMP, GIF | Decoded pixels become image-channel signals. SVG must be self-contained. Animated files use a decoded frame. |
 | Triangle meshes | OBJ, ASCII/binary STL, PLY, GLB, embedded glTF | Scene transforms are applied and mesh geometry is combined. External glTF resources and compressed geometry are rejected with an explanation. |
 | Point data | CSV, TSV, JSON, GeoJSON | Coordinates become weighted field sources. GeoJSON supports Point, MultiPoint, and point FeatureCollections. |
-| Projects | Isofield JSON | Stores layers, parameters, appearance, raster sources, and the imported mesh. |
+| Projects | `.heatmap.json` | Stores layers, parameters, appearance, raster sources, and the imported mesh. |
+
+Project downloads use the `.heatmap.json` filename suffix. Existing version 1 `.isofield.json` projects remain compatible and can be imported without renaming. The JSON schema and existing browser autosave are preserved.
 
 ### Point data
 
@@ -84,7 +82,7 @@ Coordinates already in `[0, 1]` are preserved. Other coordinates are centered an
 
 Curvature measures local variation in adjacent surface normals. Height is normalized vertical position; slope measures inclination. These are geometric authoring signals, not a heat-transfer model, finite-element stress solution, or skeletal deformation analysis. Use them to guide masks and authored influence zones; physical claims require a separate simulation with materials, loads, and boundary conditions.
 
-UV projection gives the most predictable texture baking when the mesh has a nonoverlapping UV layout. Planar projections can overlap or hide parts of a closed surface. The selected mesh projection and procedural terrain height scale are retained in autosave and portable project files, so reopening a study preserves its geometry mapping and terrain export shape. Geometry baking runs in a worker to keep the workspace responsive. Imported materials, rigs, animation, and textures are not a simulation input.
+UV projection gives the most predictable texture baking when the mesh has a nonoverlapping UV layout. Planar projections can overlap or hide parts of a closed surface. The selected mesh projection and procedural terrain height scale are retained in autosave and portable project files, so reopening a project preserves its geometry mapping and terrain export shape. Geometry baking runs in a worker to keep the workspace responsive. Imported materials, rigs, animation, and textures are not a simulation input.
 
 ## Export formats
 
@@ -96,7 +94,7 @@ UV projection gives the most predictable texture baking when the mesh has a nono
 | CSV | Row-major floating-point scalar grid | Numeric analysis and custom pipelines |
 | SVG contours | Vector isolines at evenly spaced scalar levels | Vector overlays and further editing |
 | Vertex-colored PLY/OBJ | Field colors on imported geometry, or a generated terrain mesh when no mesh is loaded | 3D handoff and inspection |
-| Project JSON | Editable composition and source assets | Portable projects and backups |
+| Project JSON (`.heatmap.json`) | Editable composition and source assets | Portable projects and backups |
 
 Scalar exports contain the generated field values without palette, contour, or lighting effects. A 16-bit PNG quantizes `[0, 1]` to `[0, 65535]` and includes no color-management gamma transform. CSV retains the computed Float32 values. Contour SVGs sample fields larger than 1024 pixels at a reduced grid for manageable vector output; their metadata records the sampling step. Mesh exports preserve imported topology when a mesh is loaded. Otherwise, they generate a heightfield surface using the current terrain height scale. PLY carries explicit scalar values alongside vertex RGB; OBJ vertex RGB is an extension whose support depends on the receiving application.
 
@@ -104,7 +102,7 @@ Scalar exports contain the generated field values without palette, contour, or l
 
 Source files are decoded and processed locally. Field computation runs in a Web Worker, and mesh display uses WebGL. The app contains no analytics, asset-upload service, or external processing endpoint. The site host still receives normal requests for the application files.
 
-Autosave uses the browser's local IndexedDB storage. Clearing site data, changing browsers, or using private browsing can remove that state. Download a project file for a durable, portable backup.
+Autosave uses the browser's local IndexedDB storage. Saved data is validated before restoration; changes are saved in order, and a storage failure is reported in the workspace. Clearing site data, changing browsers, or using private browsing can remove that state. Download a project file for a durable, portable backup.
 
 - Image inputs are resampled to a maximum edge of 2048 pixels to bound memory use.
 - Point imports support up to 10,000 sources. Large point fields and high-resolution exports are CPU-intensive.
@@ -123,7 +121,7 @@ Nearest-source fields use an exact spatial bounding-volume tree. Smaller or comp
 
 `src/engine/` contains deterministic scalar generation, compositing, palettes, and the computation worker. `src/mesh/` contains mesh import, geometry signals and their bake worker, projection, and imported-mesh/terrain export. `src/io/` handles local file parsing, strict project validation, PNG encoding, CSV, and vector contours. React owns the workspace state and controls; Three.js renders the surface viewport. Vite builds the static application.
 
-Tests exercise deterministic fields, tile boundaries, blending and distance behavior, file validation, project round-trips, and binary export structure. The PNG16 test inflates the encoded image, checks its exact 16-bit samples, and verifies PNG chunk CRCs.
+Tests cover deterministic fields, tile boundaries, blending and distance behavior, mesh validation and orientation, contour topology, project and autosave round-trips, worker cancellation and error cleanup, and binary export structure. The PNG16 test inflates the encoded image, checks its exact 16-bit samples, and verifies PNG chunk CRCs.
 
 ## License
 

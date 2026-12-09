@@ -129,8 +129,10 @@ export function exportContoursSVG(field: FieldResult, levels = 12): Blob {
       if (cell === 0 || cell === 15) continue;
       let pairs = lookup[cell];
       if (cell === 5 || cell === 10) {
-        const centerHigh = (a + b + c + d) / 4 >= level;
-        pairs = (cell === 5) === centerHigh ? [[0, 1], [2, 3]] : [[3, 0], [1, 2]];
+        // The bilinear saddle, rather than the arithmetic center, determines
+        // which opposite corners are connected (the asymptotic decider).
+        const determinant = (a - level) * (c - level) - (b - level) * (d - level);
+        pairs = determinant >= 0 ? [[0, 1], [2, 3]] : [[3, 0], [1, 2]];
       }
       const edges = [
         [x + (x2 - x) * lerp(a, b, level), y],

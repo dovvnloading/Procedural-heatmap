@@ -166,6 +166,9 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
     if (settings.invert) value = 1 - value;
     if (gamma !== 1) value = Math.pow(value, exponent);
     values[i] = value;
+    // Statistics describe the Float32 data actually returned and exported,
+    // including values that round onto a histogram or threshold boundary.
+    value = values[i];
     min = Math.min(min, value); max = Math.max(max, value);
     sum += value; squareSum += value * value;
     if (value > 0.5) active++;
