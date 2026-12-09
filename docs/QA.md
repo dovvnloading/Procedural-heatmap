@@ -1,63 +1,63 @@
 # QA report
 
-This pass covers the interface redesign, field and geometry correctness, project persistence, worker cancellation, and keyboard/mobile workflows.
+## Recorded CI evidence
 
-## Verification status
+The first [pull-request CI run](https://github.com/dovvnloading/Procedural-heatmap/actions/runs/48394353884) verified commit [`ea874e24f465ad0235d57041a2ad8ba659dbddaa`](https://github.com/dovvnloading/Procedural-heatmap/commit/ea874e24f465ad0235d57041a2ad8ba659dbddaa).
 
-| Check | Recorded result |
+| Check | Result |
 | --- | --- |
-| Unit and regression tests | **62 passed, 0 failed**, including surface-worker cancellation and cleanup. |
-| TypeScript | **Passed** for the app and the browser test suite. |
-| Production build | **Passed** (TypeScript + Vite production bundle). |
-| Browser interaction and responsive checks | 10 CI scenarios added; execution pending. The local preview relay is unavailable in this workspace. |
-| Screenshot review | Pending. |
+| Unit and regression tests | **62 passed, 0 failed.** |
+| App TypeScript and production build | **Passed.** |
+| Chromium browser suite | **All 10 tests passed on the first attempt, in 33.3 seconds.** |
+| Screenshot review | All six captured screenshots reviewed; a portrait ruler overlap was identified and subsequently corrected. |
 
-The unit suite and production build pass. `npm run test:e2e` exercises the production bundle in Chromium; the pull-request workflow installs Chromium and uploads its report, screenshots, and traces as `browser-qa`. Browser results must be recorded before treating the visual and interaction checks below as verified.
+The [browser QA artifact](https://github.com/dovvnloading/Procedural-heatmap/actions/runs/48394353884/artifacts/16328599789) contains the report and screenshots. Tests run against the production bundle using Chromium with SwiftShader software rendering, at 1440 × 1000 desktop and emulated mobile sizes of 390 × 844 and 844 × 390.
 
-## Regression coverage
+Reviewed desktop captures are retained in the repository: [field workspace](qa/desktop-workspace.png) and [comparison view](qa/desktop-compare.png).
 
-| Area | Cases covered in the test suite |
+The results above apply to the recorded commit. Subsequent App/CSS refinements have passed a local production build, and CI repeats the complete suite for each branch update. See the [current pull-request checks](https://github.com/dovvnloading/Procedural-heatmap/pull/1/checks) for the latest commit result and artifacts.
+
+## Verified browser coverage
+
+The scenarios are defined in [`tests/e2e/workspace.spec.ts`](../tests/e2e/workspace.spec.ts). Every scenario asserts that the page has no uncaught exceptions or error-level console messages.
+
+| Scenario | What the passing test verifies |
 | --- | --- |
-| Scalar engine | Deterministic seeds; procedural controls; exact seamless boundaries; radial falloff; weighted sources; bilinear raster sampling; blending; bounded output; statistics using stored Float32 values. |
-| Dense point fields | Accelerated Gaussian results compared with direct evaluation; nearest-source search compared with exhaustive evaluation; wrapping and per-source radius; explicit work-budget failure. |
-| Display and scalar export | Palette operations preserve values; independent periodic axes; exact PNG16 samples and chunk checksums; row-major CSV; linear-ramp contours; bilinear saddle topology. |
-| Geometry | OBJ/STL/GLB parsing; embedded glTF policy; oversized/cyclic data rejection; transformed and mirrored winding; malformed index and attribute rejection; faceless/collapsed mesh rejection. |
-| Surface mapping | UV orientation; curvature across split vertices; reconstructed normals for slope; terrain export matching viewport heights, coordinates, and winding; colored PLY round-trip. |
-| Project and autosave | Source references and sample lengths; typed asset restoration; invalid stored values rejected before use; legacy projection/height defaults; portable project round-trip. |
-| Export worker lifecycle | Completion; pre-cancellation; active cancellation; structured-clone failure; missing results; computation and message-deserialization errors; resource cleanup. |
-| Surface-worker lifecycle | Completion; pre-cancellation; active cancellation; queued late results; worker and clone errors; timeout; resource cleanup. |
+| Desktop field | Default project and selected view; a field with more than 32 sampled colors; enabled export; no page overflow. |
+| Numeric controls | Typing 3.7 octaves produces 4; typing frequency 4.26 produces 4.3; matching slider values; undo and redo; recomputed field. |
+| Keyboard sources | Add a fourth point from the canvas, move it with an arrow key, delete it, and restore it with undo. |
+| Superseded example | Delay the curvature worker's result, switch to Proximity, release the old result, and confirm the newer project, view, and sources remain intact. |
+| Surface and comparison | Palette-colored geometry appears in 3D and Compare; keyboard pan/zoom/reset commands complete with the surface still rendered; no page overflow. |
+| PNG16 and project round-trip | Download a 256 × 256 single-channel 16-bit PNG, inflate its samples, and confirm nonconstant data. Save a point-based project, import it after switching examples, and compare its name, layers, settings, appearance, projection, and height scale. |
+| Mobile panels and renaming, both sizes | A field canvas at least 150 px on each side; Inputs/Controls/Canvas navigation; visible project renaming; no page overflow. |
+| Storage failure, both sizes | With IndexedDB forced to fail, display a backup action and download a valid project containing layers. |
 
-The lifecycle tests use controlled worker doubles. Actual browser workers and rendering remain part of the browser checks.
+The two mobile rows each run at both sizes, bringing the suite to ten tests.
 
-## Source review
+## Visual review
 
-The implementation includes:
+Reviewed `desktop-workspace.png`, `desktop-compare.png`, both mobile canvas screenshots, and both mobile storage-warning screenshots. The review found readable controls and useful canvas space at the captured sizes. The portrait ruler overlapped the floating tools; the follow-up CSS places its vertical scale in the existing right gutter without reducing the field size. Updated captures are available through the current pull-request checks. No export-dialog screenshot was captured in this run.
 
-- Serialized autosaves and validated restoration, with visible download guidance when local storage fails.
-- Request identity and document checks for asynchronous imports, examples, and surface bakes.
-- Cancellation and cleanup of obsolete field, bake, and export work.
-- Editable numeric drafts, range-step normalization, and preservation of untouched imported values.
-- Modal focus handling and inert background controls; keyboard view switching; selected-state labels.
-- Mobile project renaming, a persistent storage-failure action, and a compact layout for short viewports.
-- Functional labels and a charcoal/orange interface palette. Calculated contrast is 14.46:1 for main text on panels, 7.13:1 for muted text on panels, and 8.33:1 for primary-button text on its accent background.
+## Unit regression coverage
 
-These are code-review findings. The browser checks below confirm their rendered behavior.
-
-## Browser checks pending
-
-| Workflow | Required check |
+| Area | Covered cases |
 | --- | --- |
-| Desktop layout | Inspect the field, surface, comparison view, both side panels, and export dialog at a normal desktop size and a narrow desktop breakpoint. |
-| Phone layout | Switch Inputs/Canvas/Controls; rename the project from its menu; inspect controls and dialogs for clipping and horizontal overflow. |
-| Short landscape layout | At 844 × 390, confirm that the field remains visible and controls, inputs, and export actions remain reachable. |
-| Keyboard | Navigate the view tabs with arrows/Home/End; use field tools; cycle focus inside dialogs; close with Escape; confirm focus returns to the opener. |
-| Numeric editing | Clear and replace numeric values; enter decimals; check integer controls; focus and blur imported values outside the convenient slider range without changing them. |
-| Field editing | Add, select, move, and remove sources; duplicate/reorder/hide layers; undo/redo; verify current statistics and stale-preview errors. |
-| Import and persistence | Import representative image, point, mesh, and project files; reject malformed files; reload a saved project; confirm a storage failure leaves download guidance available. |
-| Export | Generate color/scalar/vector/mesh output; cancel an active export; reopen the dialog; confirm the download matches the chosen project and format. |
-| Async replacement | Start a surface example or bake, change the project, and verify that late results preserve the newer edits. Check export availability while a replacement operation is pending. |
-| Rendering fallback | Verify the 2D workspace remains usable when WebGL is unavailable and that the surface explains the failure. |
+| Scalar engine | Seed determinism; procedural controls; seamless boundaries; radial and weighted sources; bilinear image sampling; blending; output bounds; Float32 statistics. |
+| Dense fields | Gaussian acceleration compared with direct evaluation; nearest-source search compared with exhaustive evaluation; wrapping/radii; explicit work-budget failure. |
+| Export data | Palette operations preserve scalars; periodic derivatives; exact PNG16 samples and checksums; row-major CSV; contour intersections and saddle topology. |
+| Geometry and mapping | OBJ/STL/GLB; glTF embedding and allocation checks; mirrored winding; malformed indices/attributes; faceless/collapsed meshes; UV orientation; curvature; reconstructed slope normals; terrain and PLY round-trips. |
+| Projects and autosave | Source references and sample lengths; typed buffers; corrupt saved data; legacy projection/height defaults; portable round-trips. |
+| Worker lifecycle | Completion, cancellation, late results, computation/clone/message errors, cleanup, and surface-worker timeout. |
+
+Worker lifecycle unit tests use controlled doubles. The browser suite also exercises actual field and surface workers.
+
+## Areas not yet verified in browsers
+
+- Firefox, Safari/WebKit, physical touch devices, and hardware GPU combinations; the recorded browser run uses Chromium emulation and software WebGL.
+- Full modal Tab/Shift+Tab trapping, Escape behavior, focus restoration, and screen-reader navigation. These received source review; the browser suite opens and closes the export dialog without testing the complete focus sequence.
+- Every image, point, mesh, and export format through the browser file-picker/download flows. Browser coverage includes a point-based project and PNG16; other formats have the unit coverage described above.
+- Pointer dragging/pinching, all layer duplicate/reorder/visibility combinations, imported values outside slider ranges, autosave across a page reload, active export cancellation in the UI, and WebGL-unavailable fallback.
 
 ## Practical limits
 
-The existing dataset, mesh, raster, and export limits remain documented in the README. All imported points contribute to computation; the viewport displays the first 200 editable handles plus a selected handle outside that subset. Local autosave remains browser-specific; portable project downloads use `.heatmap.json`, and existing version 1 `.isofield.json` projects remain readable.
+Dataset, mesh, raster, and export limits are documented in the README. All imported points contribute to computation; the viewport displays the first 200 editable handles plus a selected handle outside that subset. Autosave remains browser-specific. Portable downloads use `.heatmap.json`; existing version 1 `.isofield.json` projects remain readable.

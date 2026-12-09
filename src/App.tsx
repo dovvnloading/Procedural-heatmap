@@ -596,7 +596,7 @@ export default function App() {
         doc.mesh,
         mode,
         Math.min(1024, doc.settings.resolution),
-        projection === "triplanar" ? "xy" : projection,
+        projection,
         controller.signal,
       );
       if (request !== operation.current) return;
@@ -1255,6 +1255,14 @@ export default function App() {
                 }))
               }
               options={[
+                ...(![256, 512, 1024, 2048].includes(doc.settings.resolution)
+                  ? [
+                      {
+                        value: doc.settings.resolution,
+                        label: `${doc.settings.resolution} × ${doc.settings.resolution}`,
+                      },
+                    ]
+                  : []),
                 { value: 256, label: "256 × 256" },
                 { value: 512, label: "512 × 512" },
                 { value: 1024, label: "1024 × 1024" },
@@ -1491,6 +1499,9 @@ export default function App() {
                     value={projection}
                     onChange={(v) => setProjection(v as Projection)}
                     options={[
+                      ...(projection === "triplanar"
+                        ? [{ value: "triplanar", label: "Triplanar" }]
+                        : []),
                       ...(doc.mesh.uvs
                         ? [{ value: "uv", label: "Mesh UVs" }]
                         : []),
