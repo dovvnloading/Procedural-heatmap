@@ -126,6 +126,37 @@ test('color mapping preserves scalar inputs and produces opaque RGBA buffers', (
   assert.deepEqual(paletteColor(1, 'mono'), [255, 255, 255]);
 });
 
+test('seamless color exports retain identical opposite edges with relief and contours', () => {
+  const result = computeField([layer()], { ...settings, resolution: 64, seamless: true, normalize: true });
+  const n = result.width;
+  for (const [shade, contours] of [[true, false], [false, true], [true, true]]) {
+    const pixels = renderFieldPixels(result.values, n, n, { palette: 'thermal', contours, contourCount: 12, shade, grid: false, opacity: 0.83 });
+    for (let i = 0; i < n; i++) {
+      assert.deepEqual(pixels.slice(i * n * 4, i * n * 4 + 4), pixels.slice((i * n + n - 1) * 4, (i * n + n - 1) * 4 + 4), `Horizontal color seam at row ${i}; relief=${shade}, contours=${contours}`);
+      assert.deepEqual(pixels.slice(i * 4, i * 4 + 4), pixels.slice(((n - 1) * n + i) * 4, ((n - 1) * n + i) * 4 + 4), `Vertical color seam at column ${i}; relief=${shade}, contours=${contours}`);
+    }
+  }
+});
+
+test('color derivatives detect periodic axes independently on rectangular fields', () => {
+  const width = 17, height = 11;
+  const values = Float32Array.from({ length: width * height }, (_, i) => 0.25 + 0.2 * Math.cos(2 * Math.PI * (i % width) / (width - 1)) + 0.3 * Math.floor(i / width) / (height - 1));
+  for (let y = 0; y < height; y++) values[y * width + width - 1] = values[y * width];
+  const pixels = renderFieldPixels(values, width, height, { palette: 'magma', contours: true, contourCount: 17, shade: true, grid: false, opacity: 1 });
+  for (let y = 0; y < height; y++) {
+    assert.deepEqual(pixels.slice(y * width * 4, y * width * 4 + 4), pixels.slice((y * width + width - 1) * 4, (y * width + width - 1) * 4 + 4));
+  }
+  assert.notEqual(values[0], values[(height - 1) * width]);
+});
+
+test('nonperiodic color fields retain clamped edge derivatives', () => {
+  const values = new Float32Array([0, 0.25, 1, 0.5, 0.35, 0.2, 0.6, 0.15, 0.7]);
+  const pixels = renderFieldPixels(values, 3, 3, { palette: 'thermal', contours: false, contourCount: 12, shade: true, grid: false, opacity: 1 });
+  const nx = -0.25 * 3 * 0.24, ny = -0.5 * 3 * 0.24;
+  const light = 0.85 + ((nx * -0.45 + ny * -0.55 + 0.7) / Math.sqrt(nx * nx + ny * ny + 1)) * 0.24;
+  assert.deepEqual(pixels.slice(0, 3), new Uint8ClampedArray(paletteColor(0, 'thermal').map(channel => channel * light)));
+});
+
 test('unreasonable allocations fail explicitly', () => {
   assert.throws(() => computeField([], { ...settings, resolution: 8192 }), /resolution/);
 });

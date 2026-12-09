@@ -82,7 +82,7 @@ Coordinates already in `[0, 1]` are preserved. Other coordinates are centered an
 
 Curvature measures local variation in adjacent surface normals. Height is normalized vertical position; slope measures inclination. These are geometric authoring signals, not a heat-transfer model, finite-element stress solution, or skeletal deformation analysis. Use them to guide masks and authored influence zones; physical claims require a separate simulation with materials, loads, and boundary conditions.
 
-UV projection gives the most predictable texture baking when the mesh has a nonoverlapping UV layout. Planar projections can overlap or hide parts of a closed surface. The selected projection is retained in autosave and portable project files. Imported materials, rigs, animation, and textures are not a simulation input.
+UV projection gives the most predictable texture baking when the mesh has a nonoverlapping UV layout. Planar projections can overlap or hide parts of a closed surface. The selected mesh projection and procedural terrain height scale are retained in autosave and portable project files, so reopening a study preserves its geometry mapping and terrain export shape. Geometry baking runs in a worker to keep the workspace responsive. Imported materials, rigs, animation, and textures are not a simulation input.
 
 ## Export formats
 
@@ -93,10 +93,10 @@ UV projection gives the most predictable texture baking when the mesh has a nono
 | 16-bit PNG | True single-channel, 16-bit linear scalar values | Height maps, displacement, higher-precision masks |
 | CSV | Row-major floating-point scalar grid | Numeric analysis and custom pipelines |
 | SVG contours | Vector isolines at evenly spaced scalar levels | Vector overlays and further editing |
-| Vertex-colored mesh | Scalar colors applied to mesh vertices | 3D handoff and inspection |
+| Vertex-colored PLY/OBJ | Field colors on imported geometry, or a generated terrain mesh when no mesh is loaded | 3D handoff and inspection |
 | Project JSON | Editable composition and source assets | Portable projects and backups |
 
-Scalar exports contain the generated field values without palette, contour, or lighting effects. A 16-bit PNG quantizes `[0, 1]` to `[0, 65535]` and includes no color-management gamma transform. CSV retains the computed Float32 values. Contour SVGs sample fields larger than 1024 pixels at a reduced grid for manageable vector output; their metadata records the sampling step.
+Scalar exports contain the generated field values without palette, contour, or lighting effects. A 16-bit PNG quantizes `[0, 1]` to `[0, 65535]` and includes no color-management gamma transform. CSV retains the computed Float32 values. Contour SVGs sample fields larger than 1024 pixels at a reduced grid for manageable vector output; their metadata records the sampling step. Mesh exports preserve imported topology when a mesh is loaded. Otherwise, they generate a heightfield surface using the current terrain height scale. PLY carries explicit scalar values alongside vertex RGB; OBJ vertex RGB is an extension whose support depends on the receiving application.
 
 ## Privacy, persistence, and practical limits
 
@@ -119,7 +119,7 @@ Nearest-source fields use an exact spatial bounding-volume tree. Smaller or comp
 
 ## Architecture
 
-`src/engine/` contains deterministic scalar generation, compositing, palettes, and the computation worker. `src/mesh/` contains mesh import, geometry signals, projection, and mesh export. `src/io/` handles local file parsing, strict project validation, PNG encoding, CSV, and vector contours. React owns the workspace state and controls; Three.js renders the surface viewport. Vite builds the static application.
+`src/engine/` contains deterministic scalar generation, compositing, palettes, and the computation worker. `src/mesh/` contains mesh import, geometry signals and their bake worker, projection, and imported-mesh/terrain export. `src/io/` handles local file parsing, strict project validation, PNG encoding, CSV, and vector contours. React owns the workspace state and controls; Three.js renders the surface viewport. Vite builds the static application.
 
 Tests exercise deterministic fields, tile boundaries, blending and distance behavior, file validation, project round-trips, and binary export structure. The PNG16 test inflates the encoded image, checks its exact 16-bit samples, and verifies PNG chunk CRCs.
 

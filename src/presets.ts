@@ -16,6 +16,7 @@ export interface StudioDocument {
   sources: RasterSource[];
   mesh: MeshData | null;
   projection: Projection;
+  heightScale: number;
 }
 
 let counter = 0;
@@ -134,6 +135,7 @@ export function presetDocument(id: string): StudioDocument {
     sources: [],
     mesh: null,
     projection: "xy",
+    heightScale: 0.32,
   };
   if (id === "terrain") {
     doc.layers = [

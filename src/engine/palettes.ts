@@ -47,11 +47,21 @@ export function renderFieldPixels(values: Float32Array, width: number, height: n
   const alpha = Math.round(clamp(appearance.opacity ?? 1) * 255);
   const lightX = -0.45, lightY = -0.55, lightZ = 0.7;
   const slopeScale = Math.min(width, height) * 0.24;
+  // Seamless fields store the same endpoint twice. Detect each periodic axis
+  // from those exact duplicate samples, then take central differences across
+  // the interior seam rather than clamping to either duplicate endpoint. Both
+  // relief and contour antialiasing must use the same periodic derivatives.
+  let periodicX = width > 2, periodicY = height > 2;
+  for (let y = 0; periodicX && y < height; y++) periodicX = values[y * width] === values[y * width + width - 1];
+  for (let x = 0; periodicY && x < width; x++) periodicY = values[x] === values[(height - 1) * width + x];
   for (let y = 0; y < height; y++) {
-    const previousRow = Math.max(0, y - 1) * width, nextRow = Math.min(height - 1, y + 1) * width;
+    const previousRow = (periodicY && y === 0 ? height - 2 : Math.max(0, y - 1)) * width;
+    const nextRow = (periodicY && y === height - 1 ? 1 : Math.min(height - 1, y + 1)) * width;
     for (let x = 0; x < width; x++) {
       const i = y * width + x, value = clamp(values[i]);
-      const left = values[y * width + Math.max(0, x - 1)], right = values[y * width + Math.min(width - 1, x + 1)];
+      const leftX = periodicX && x === 0 ? width - 2 : Math.max(0, x - 1);
+      const rightX = periodicX && x === width - 1 ? 1 : Math.min(width - 1, x + 1);
+      const left = values[y * width + leftX], right = values[y * width + rightX];
       const top = values[previousRow + x], bottom = values[nextRow + x];
       const dx = right - left, dy = bottom - top;
       let light = 1;

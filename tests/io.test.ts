@@ -104,6 +104,20 @@ test('Project projection survives round-trips and older version1 files receive a
   assert.equal(parseProject(JSON.stringify(legacyUV)).projection, 'uv');
 });
 
+test('Terrain height scale is retained in projects and defaults compatibly for older files', () => {
+  const saved = serializeProject({ ...presetDocument('terrain'), heightScale: .73 });
+  const restored = parseProject(exportProject(saved));
+  assert.equal(restored.heightScale, .73);
+  assert.equal(hydrateProject(restored).heightScale, .73);
+  delete saved.heightScale;
+  const legacy = parseProject(JSON.stringify(saved));
+  assert.equal(legacy.heightScale, .32);
+  assert.equal(hydrateProject(legacy).heightScale, .32);
+  assert.throws(() => parseProject(JSON.stringify({ ...saved, heightScale: 1.01 })), /height scale/);
+  assert.throws(() => parseProject(JSON.stringify({ ...saved, heightScale: -1 })), /height scale/);
+  assert.equal(parseProject(JSON.stringify({ ...saved, heightScale: 0 })).heightScale, 0);
+});
+
 test('PNG16 contains exact big-endian grayscale samples and valid CRCs', async () => {
   const blob = await exportPNG16(field(3, 1, [0, .5, 1]));
   const bytes = new Uint8Array(await blob.arrayBuffer());

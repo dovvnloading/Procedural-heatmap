@@ -35,6 +35,7 @@ export interface Appearance { palette: string; contours: boolean; contourCount: 
 export interface ProjectState {
   version: 1; name: string; layers: FieldLayer[]; settings: FieldSettings; appearance: Appearance;
   projection?: Projection;
+  heightScale?: number;
   sources: Array<Omit<RasterSource,'data'|'rgba'> & { data: number[]; rgba?: number[] }>;
   mesh?: Omit<MeshData,'positions'|'indices'|'normals'|'uvs'|'curvature'> & { positions: number[]; indices: number[] | null; normals?: number[]; uvs?: number[]; curvature?: number[] };
 }

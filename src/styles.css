@@ -3875,3 +3875,75 @@ input[type="range"]:focus-visible {
 .demo-meshes button:hover {
   background: #b6cf9618;
 }
+
+.export-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+@media (min-width: 1100px) {
+  .panel-heading {
+    font-size: 12px;
+  }
+  .source-card strong {
+    font-size: 11px;
+  }
+  .source-card small {
+    font-size: 9px;
+  }
+  .section-label {
+    font-size: 8.5px;
+  }
+  .preset strong {
+    font-size: 11px;
+  }
+  .preset small {
+    font-size: 7px;
+  }
+  .section-toggle {
+    font-size: 11px;
+  }
+  .select-control,
+  .control-label,
+  .toggle-row,
+  .seed-control {
+    font-size: 11px;
+  }
+  .select-wrap select {
+    font-size: 10.5px;
+  }
+  .numeric-value input {
+    font-size: 10px;
+  }
+  .layer-select strong {
+    font-size: 11px;
+  }
+  .layer-select small {
+    font-size: 7px;
+  }
+  .advanced summary {
+    font-size: 10px;
+  }
+  .field-note {
+    font-size: 10px;
+  }
+  .viewport-title strong {
+    font-size: 8.5px;
+  }
+  .statusbar {
+    font-size: 7px;
+  }
+}
+@media (max-width: 540px) {
+  .export-actions {
+    gap: 5px;
+  }
+  .export-actions .button {
+    padding: 0 7px;
+    font-size: 8px;
+  }
+  .modal-footer:has(.export-actions a) > span {
+    max-width: 60px;
+    font-size: 7px;
+  }
+}

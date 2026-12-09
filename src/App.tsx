@@ -208,8 +208,10 @@ export default function App() {
   const projection = doc.projection;
   const setProjection = (projection: Projection) =>
     update((d) => ({ ...d, projection }));
-  const [heightScale, setHeightScale] = useState(0.32),
-    [wireframe, setWireframe] = useState(false);
+  const heightScale = doc.heightScale;
+  const setHeightScale = (heightScale: number) =>
+    update((d) => ({ ...d, heightScale }), "terrain-height");
+  const [wireframe, setWireframe] = useState(false);
   const [zoom, setZoom] = useState(1),
     [resetKey, setResetKey] = useState(0),
     [repeat, setRepeat] = useState(false);
@@ -238,6 +240,20 @@ export default function App() {
   const input = useRef<HTMLInputElement>(null),
     dragCounter = useRef(0);
   const [exportDone, setExportDone] = useState(false);
+  const exportController = useRef<AbortController | null>(null);
+  const [exportAsset, setExportAsset] = useState<{
+    url: string;
+    name: string;
+  } | null>(null);
+  useEffect(
+    () => () => {
+      if (exportAsset) URL.revokeObjectURL(exportAsset.url);
+    },
+    [exportAsset],
+  );
+  useEffect(() => {
+    if (modal !== "export") setExportAsset(null);
+  }, [modal]);
   const selected = doc.layers.find((l) => l.id === selectedId);
   const pointLayer =
     selected && (selected.type === "radial" || selected.type === "data")
@@ -562,6 +578,7 @@ export default function App() {
               sources: hydrated.sources,
               mesh: hydrated.mesh || null,
               projection: hydrated.projection,
+              heightScale: hydrated.heightScale,
             }));
             setSelectedId(project.layers[0]?.id || "");
             setActivePreset("");
@@ -665,15 +682,20 @@ export default function App() {
   }
   function openExport() {
     setExportDone(false);
+    setExportAsset(null);
     setModal("export");
   }
   async function runExport() {
+    exportController.current?.abort();
+    const controller = new AbortController();
+    exportController.current = controller;
     setExporting(true);
     setExportDone(false);
+    setExportAsset(null);
     try {
       const res =
         exportFormat === "csv" ? Math.min(exportSize, 1024) : exportSize;
-      const generated = await generateExport(doc, res);
+      const generated = await generateExport(doc, res, controller.signal);
       let blob: Blob,
         extension: string = exportFormat;
       if (exportFormat === "png") {
@@ -701,10 +723,18 @@ export default function App() {
           exportFormat,
         );
       }
-      downloadBlob(blob, `${safeName()}-${exportFormat}-${res}.${extension}`);
+      if (controller.signal.aborted)
+        throw new DOMException("Export cancelled", "AbortError");
+      const name = `${safeName()}-${exportFormat}-${res}.${extension}`;
+      setExportAsset({ url: URL.createObjectURL(blob), name });
+      downloadBlob(blob, name);
       setExportDone(true);
       notify(`${FORMATS.find((f) => f.id === exportFormat)?.name} exported.`);
     } catch (e) {
+      if (e instanceof Error && e.name === "AbortError") {
+        notify("Export cancelled.");
+        return;
+      }
       notify(
         e instanceof Error
           ? e.message
@@ -712,6 +742,8 @@ export default function App() {
         "error",
       );
     } finally {
+      if (exportController.current === controller)
+        exportController.current = null;
       setExporting(false);
     }
   }
@@ -1166,6 +1198,7 @@ export default function App() {
                 <button
                   key={v.id}
                   role="tab"
+                  aria-label={v.name}
                   aria-selected={view === v.id}
                   className={view === v.id ? "selected" : ""}
                   onClick={() => setView(v.id as View)}
@@ -1679,7 +1712,8 @@ export default function App() {
           title="Take your field further."
           eyebrow="EXPORT FIELD"
           onClose={() => {
-            if (!exporting) setModal(null);
+            exportController.current?.abort();
+            setModal(null);
           }}
           wide
         >
@@ -1767,7 +1801,7 @@ export default function App() {
               {exportDone ? (
                 <>
                   <Check size={14} />
-                  Export downloaded
+                  Export ready
                 </>
               ) : (
                 <>
@@ -1776,23 +1810,35 @@ export default function App() {
                 </>
               )}
             </span>
-            <button
-              className="button primary"
-              disabled={exporting || !field}
-              onClick={() => void runExport()}
-            >
-              {exporting ? (
-                <>
-                  <LoaderCircle className="spinning" size={15} />
-                  Generating export…
-                </>
-              ) : (
-                <>
-                  <Download size={15} />
-                  {exportDone ? "Export again" : "Generate & download"}
-                </>
+            <div className="export-actions">
+              {exportDone && exportAsset && (
+                <a
+                  className="button secondary"
+                  href={exportAsset.url}
+                  download={exportAsset.name}
+                >
+                  <Download size={13} />
+                  Download file
+                </a>
               )}
-            </button>
+              <button
+                className="button primary"
+                disabled={exporting || !field}
+                onClick={() => void runExport()}
+              >
+                {exporting ? (
+                  <>
+                    <LoaderCircle className="spinning" size={15} />
+                    Generating export…
+                  </>
+                ) : (
+                  <>
+                    <Download size={15} />
+                    {exportDone ? "Export again" : "Generate & download"}
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </Modal>
       )}

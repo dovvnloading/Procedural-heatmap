@@ -52,6 +52,7 @@ export function useStudio() {
         ) {
           const restored = {
             ...saved.doc,
+            heightScale: saved.doc.heightScale ?? 0.32,
             projection:
               saved.doc.projection ||
               (saved.doc.mesh?.uvs ? ("uv" as const) : ("xy" as const)),
@@ -208,28 +209,41 @@ export function useField(doc: StudioDocument) {
 export function generateExport(
   doc: StudioDocument,
   resolution: number,
+  signal?: AbortSignal,
 ): Promise<FieldResult> {
   return new Promise((resolve, reject) => {
     const worker = new Worker(
       new URL("./engine/field.worker.ts", import.meta.url),
       { type: "module" },
     );
-    const timeout = window.setTimeout(() => {
+    const stop = () => {
+      clearTimeout(timeout);
       worker.terminate();
+      signal?.removeEventListener("abort", abort);
+    };
+    const abort = () => {
+      stop();
+      reject(new DOMException("Export cancelled", "AbortError"));
+    };
+    const timeout = window.setTimeout(() => {
+      stop();
       reject(new Error("Export exceeded two minutes. Try a lower resolution."));
     }, 120000);
     worker.onmessage = (event) => {
-      clearTimeout(timeout);
-      worker.terminate();
+      stop();
       event.data.error
         ? reject(new Error(event.data.error))
         : resolve(event.data.result);
     };
     worker.onerror = (event) => {
-      clearTimeout(timeout);
-      worker.terminate();
+      stop();
       reject(new Error(event.message));
     };
+    signal?.addEventListener("abort", abort, { once: true });
+    if (signal?.aborted) {
+      abort();
+      return;
+    }
     worker.postMessage({
       id: 1,
       layers: doc.layers,

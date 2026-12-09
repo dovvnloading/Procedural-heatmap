@@ -139,6 +139,7 @@ function validateProject(value: unknown): ProjectState {
   result.projection = p.projection === undefined
     ? result.mesh?.uvs ? 'uv' : 'xy'
     : choice<Projection>(p.projection, ['uv', 'xy', 'xz', 'yz', 'triplanar'], 'Mesh projection');
+  result.heightScale = p.heightScale === undefined ? .32 : number(p.heightScale, 'Terrain height scale', 0, 1);
   return result;
 }
 
@@ -157,11 +158,12 @@ export function exportProject(state: ProjectState): string {
 }
 
 export function serializeProject(state: {
-  name: string; layers: FieldLayer[]; settings: FieldSettings; appearance: Appearance; sources: RasterSource[]; mesh?: MeshData | null; projection?: Projection;
+  name: string; layers: FieldLayer[]; settings: FieldSettings; appearance: Appearance; sources: RasterSource[]; mesh?: MeshData | null; projection?: Projection; heightScale?: number;
 }): ProjectState {
   return {
     version: 1, name: state.name, layers: state.layers, settings: state.settings, appearance: state.appearance,
     projection: state.projection ?? (state.mesh?.uvs ? 'uv' : 'xy'),
+    heightScale: state.heightScale ?? .32,
     sources: state.sources.map(source => ({ ...source, data: Array.from(source.data), ...(source.rgba ? { rgba: Array.from(source.rgba) } : { rgba: undefined }) })),
     ...(state.mesh ? { mesh: {
       ...state.mesh, positions: Array.from(state.mesh.positions), indices: state.mesh.indices ? Array.from(state.mesh.indices) : null,
@@ -172,9 +174,10 @@ export function serializeProject(state: {
   };
 }
 
-export function hydrateProject(project: ProjectState): { sources: RasterSource[]; mesh?: MeshData; projection: Projection } {
+export function hydrateProject(project: ProjectState): { sources: RasterSource[]; mesh?: MeshData; projection: Projection; heightScale: number } {
   return {
     projection: project.projection ?? (project.mesh?.uvs ? 'uv' : 'xy'),
+    heightScale: project.heightScale ?? .32,
     sources: project.sources.map(source => ({ ...source, data: new Float32Array(source.data), rgba: source.rgba ? new Uint8ClampedArray(source.rgba) : undefined })),
     ...(project.mesh ? { mesh: {
       ...project.mesh, positions: new Float32Array(project.mesh.positions), indices: project.mesh.indices ? new Uint32Array(project.mesh.indices) : null,

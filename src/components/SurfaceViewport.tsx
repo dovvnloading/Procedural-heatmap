@@ -200,7 +200,51 @@ export default function SurfaceViewport(props: SurfaceViewportProps) {
       },
     });
     const state: SceneState = { renderer, scene, camera, controls, object: null, wire: null, grid, material, fieldTexture, paletteTexture, dirty: true,
-      reset: () => { camera.position.set(5.4, 4.6, 5.4); controls.target.set(0, latest.current.mesh ? 0 : 0.25, 0); controls.update(); state.dirty = true; },
+      reset: () => {
+        const bounds = new THREE.Box3(new THREE.Vector3(-2, 0, -2), new THREE.Vector3(2, 1, 2));
+        if (state.object) {
+          state.object.updateMatrixWorld(true);
+          bounds.copy(state.object.geometry.boundingBox!).applyMatrix4(state.object.matrixWorld);
+        }
+        const center = bounds.getCenter(new THREE.Vector3());
+        const direction = new THREE.Vector3(1, 0.85, 1).normalize();
+        const right = new THREE.Vector3().crossVectors(camera.up, direction).normalize();
+        const up = new THREE.Vector3().crossVectors(direction, right).normalize();
+        const halfVertical = Math.tan(THREE.MathUtils.degToRad(camera.getEffectiveFOV()) / 2);
+        const halfHorizontal = halfVertical * Math.max(camera.aspect, 0.1);
+        const padding = 1.2;
+        let distance = controls.minDistance;
+        // Each corner must fit at its own depth, rather than using a bounding sphere.
+        for (const x of [bounds.min.x, bounds.max.x]) for (const y of [bounds.min.y, bounds.max.y]) for (const z of [bounds.min.z, bounds.max.z]) {
+          const relative = new THREE.Vector3(x, y, z).sub(center);
+          const depth = relative.dot(direction);
+          distance = Math.max(distance, depth + padding * Math.abs(relative.dot(right)) / halfHorizontal,
+            depth + padding * Math.abs(relative.dot(up)) / halfVertical, depth + camera.near * 2);
+        }
+        if (state.object) {
+          const positions = state.object.geometry.getAttribute('position');
+          const matrix = state.object.matrixWorld.elements;
+          let occupiedDistance = controls.minDistance;
+          // Empty box corners overestimate sparse shapes such as a torus knot.
+          // Linear frustum constraints attain their extrema at triangle vertices.
+          for (let i = 0; i < positions.count; i++) {
+            const px = positions.getX(i), py = positions.getY(i), pz = positions.getZ(i);
+            const x = matrix[0] * px + matrix[4] * py + matrix[8] * pz + matrix[12] - center.x;
+            const y = matrix[1] * px + matrix[5] * py + matrix[9] * pz + matrix[13] - center.y;
+            const z = matrix[2] * px + matrix[6] * py + matrix[10] * pz + matrix[14] - center.z;
+            const depth = x * direction.x + y * direction.y + z * direction.z;
+            occupiedDistance = Math.max(occupiedDistance,
+              depth + padding * Math.abs(x * right.x + y * right.y + z * right.z) / halfHorizontal,
+              depth + padding * Math.abs(x * up.x + y * up.y + z * up.z) / halfVertical,
+              depth + camera.near * 2);
+          }
+          if (Number.isFinite(occupiedDistance)) distance = Math.min(distance, occupiedDistance);
+        }
+        distance = Math.min(controls.maxDistance, Math.max(controls.minDistance, distance));
+        controls.target.copy(center);
+        camera.position.copy(center).addScaledVector(direction, distance);
+        camera.lookAt(center); controls.update(); state.dirty = true;
+      },
     };
     state.reset(); sceneRef.current = state;
     const resize = () => {
