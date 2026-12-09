@@ -12,8 +12,11 @@ export default function Histogram({
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current;
-    if (!c || !field) return;
-    const ctx = c.getContext("2d")!;
+    if (!c) return;
+    const ctx = c.getContext("2d");
+    if (!ctx) return;
+    ctx.clearRect(0, 0, c.width, c.height);
+    if (!field) return;
     c.width = 640;
     c.height = 100;
     const histogram = field.stats.histogram,

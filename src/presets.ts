@@ -74,7 +74,7 @@ export const DEFAULT_SETTINGS: FieldSettings = {
   max: 1,
 };
 export const DEFAULT_APPEARANCE: Appearance = {
-  palette: "thermal",
+  palette: "magma",
   contours: true,
   contourCount: 16,
   grid: false,
@@ -84,42 +84,42 @@ export const DEFAULT_APPEARANCE: Appearance = {
 export const PRESETS = [
   {
     id: "terrain",
-    name: "Terrain density",
+    name: "Terrain",
     use: "WORLD BUILDING",
     color: "#83cbbc",
     description: "Warped fractal terrain with fine ridge detail.",
   },
   {
     id: "proximity",
-    name: "Proximity field",
+    name: "Proximity",
     use: "DISTANCE & PLACEMENT",
     color: "#dab868",
     description: "Weighted sources with smooth distance falloff.",
   },
   {
     id: "curvature",
-    name: "Surface curvature",
+    name: "Curvature",
     use: "MESH ANALYSIS",
     color: "#b899da",
     description: "Read changes in surface normals on a mesh.",
   },
   {
     id: "vehicle",
-    name: "Impact zones",
+    name: "Surface points",
     use: "SURFACE AUTHORING",
     color: "#ec956b",
     description: "Author influence zones on a demonstration vehicle.",
   },
   {
     id: "cellular",
-    name: "Cell structure",
+    name: "Cellular",
     use: "MATERIAL MASKS",
     color: "#a7cba0",
     description: "Cellular distances for organic surface masks.",
   },
   {
     id: "flow",
-    name: "Directional flow",
+    name: "Gradient + noise",
     use: "DENSITY & FLOW",
     color: "#90b9db",
     description: "A directional gradient shaped by fractal noise.",
@@ -128,7 +128,7 @@ export const PRESETS = [
 
 export function presetDocument(id: string): StudioDocument {
   const doc: StudioDocument = {
-    name: "Terrain study",
+    name: "Terrain",
     layers: [],
     settings: { ...DEFAULT_SETTINGS },
     appearance: { ...DEFAULT_APPEARANCE },
@@ -140,11 +140,11 @@ export function presetDocument(id: string): StudioDocument {
   if (id === "terrain") {
     doc.layers = [
       makeLayer("noise", {
-        name: "Terrain foundation",
+        name: "Fractal noise",
         params: { ...DEFAULT_PARAMS, scale: 3.1, warp: 0.78, octaves: 5 },
       }),
       makeLayer("noise", {
-        name: "Fine ridge detail",
+        name: "Ridge detail",
         blend: "multiply",
         opacity: 0.24,
         params: {
@@ -158,7 +158,7 @@ export function presetDocument(id: string): StudioDocument {
       }),
     ];
   } else if (id === "proximity" || id === "vehicle") {
-    doc.name = id === "vehicle" ? "Impact study" : "Proximity study";
+    doc.name = id === "vehicle" ? "Surface points" : "Proximity";
     doc.layers = [
       makeLayer("radial", {
         name: id === "vehicle" ? "Surface influence" : "Distance sources",
@@ -177,11 +177,11 @@ export function presetDocument(id: string): StudioDocument {
     doc.appearance.shade = id === "vehicle";
     doc.appearance.contourCount = 12;
   } else if (id === "cellular") {
-    doc.name = "Cell structure";
+    doc.name = "Cellular";
     doc.settings.seed = 732;
     doc.layers = [
       makeLayer("noise", {
-        name: "Cellular network",
+        name: "Cellular noise",
         params: {
           ...DEFAULT_PARAMS,
           noiseKind: "cellular",
@@ -194,14 +194,14 @@ export function presetDocument(id: string): StudioDocument {
     doc.appearance.palette = "ice";
     doc.appearance.contourCount = 10;
   } else if (id === "flow") {
-    doc.name = "Directional study";
+    doc.name = "Gradient + noise";
     doc.layers = [
       makeLayer("gradient", {
         name: "Directional ramp",
         params: { ...DEFAULT_PARAMS, angle: 35 },
       }),
       makeLayer("noise", {
-        name: "Flow variation",
+        name: "Fractal variation",
         blend: "multiply",
         opacity: 0.78,
         params: { ...DEFAULT_PARAMS, scale: 4.8, warp: 1.3 },
@@ -209,7 +209,7 @@ export function presetDocument(id: string): StudioDocument {
     ];
     doc.appearance.palette = "viridis";
   } else {
-    doc.name = "Curvature study";
+    doc.name = "Curvature";
     doc.layers = [
       makeLayer("noise", {
         name: "Surface variation",

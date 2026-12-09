@@ -1,10 +1,18 @@
 import type { Appearance, FieldLayer, FieldSettings, MeshData, Projection, ProjectState, RasterSource } from '../types';
+import type { StudioDocument } from '../presets';
 
 const MAX_PROJECT_BYTES = 128 * 1024 * 1024;
 const MAX_SOURCE_PIXELS = 2048 * 2048;
 const MAX_TOTAL_PIXELS = 16 * 1024 * 1024;
 
 type RecordValue = Record<string, unknown>;
+type NumericSamples = ArrayLike<number>;
+type ValidatedProject = Omit<ProjectState, 'sources' | 'mesh'> & {
+  sources: Array<Omit<ProjectState['sources'][number], 'data' | 'rgba'> & { data: NumericSamples; rgba?: NumericSamples }>;
+  mesh?: Omit<NonNullable<ProjectState['mesh']>, 'positions' | 'indices' | 'normals' | 'uvs' | 'curvature'> & {
+    positions: NumericSamples; indices: NumericSamples | null; normals?: NumericSamples; uvs?: NumericSamples; curvature?: NumericSamples;
+  };
+};
 function record(value: unknown, label: string): RecordValue {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error(`${label} is missing or invalid.`);
   return value as RecordValue;
@@ -29,8 +37,13 @@ function array(value: unknown, label: string, max: number): unknown[] {
   if (!Array.isArray(value) || value.length > max) throw new Error(`${label} is missing or exceeds the supported size.`);
   return value;
 }
-function samples(value: unknown, length: number, label: string, min: number, max: number, integer = false): number[] {
-  const a = array(value, label, length);
+function numericArray(value: unknown, label: string, max: number, typedAssets: boolean): NumericSamples {
+  const isNumericView = typedAssets && ArrayBuffer.isView(value) && !(value instanceof DataView);
+  if ((!Array.isArray(value) && !isNumericView) || (value as NumericSamples).length > max) throw new Error(`${label} is missing or exceeds the supported size.`);
+  return value as NumericSamples;
+}
+function samples(value: unknown, length: number, label: string, min: number, max: number, integer = false, typedAssets = false): NumericSamples {
+  const a = numericArray(value, label, length, typedAssets);
   if (a.length !== length) throw new Error(`${label} has an incorrect sample count.`);
   for (let i = 0; i < a.length; i++) {
     const v = a[i];
@@ -38,7 +51,7 @@ function samples(value: unknown, length: number, label: string, min: number, max
       throw new Error(`${label}[${i}] is outside the supported numeric range.`);
     }
   }
-  return a as number[];
+  return a;
 }
 
 function validateLayer(value: unknown): FieldLayer {
@@ -72,9 +85,9 @@ function validateLayer(value: unknown): FieldLayer {
   };
 }
 
-function validateProject(value: unknown): ProjectState {
+function validateProject(value: unknown, typedAssets = false): ValidatedProject {
   const p = record(value, 'Project');
-  if (p.version !== 1) throw new Error('This project version is not supported. Choose an Isofield version 1 project.');
+  if (p.version !== 1) throw new Error('This project version is not supported. Choose a version 1 heatmap project.');
   const s = record(p.settings, 'Field settings');
   const a = record(p.appearance, 'Appearance');
   const settings: FieldSettings = {
@@ -100,8 +113,8 @@ function validateProject(value: unknown): ProjectState {
     if (pixels > MAX_SOURCE_PIXELS || totalPixels > MAX_TOTAL_PIXELS) throw new Error('This project contains too many image samples (16 million total maximum).');
     return {
       id: string(source.id, 'Source ID'), name: string(source.name, 'Source name', 512), width, height,
-      data: samples(source.data, pixels, 'Source scalar data', -1e10, 1e10),
-      ...(source.rgba === undefined ? {} : { rgba: samples(source.rgba, pixels * 4, 'Source color data', 0, 255, true) }),
+      data: samples(source.data, pixels, 'Source scalar data', -1e10, 1e10, false, typedAssets),
+      ...(source.rgba === undefined ? {} : { rgba: samples(source.rgba, pixels * 4, 'Source color data', 0, 255, true, typedAssets) }),
     };
   });
   const sourceIds = new Set(sources.map(s => s.id));
@@ -111,29 +124,31 @@ function validateProject(value: unknown): ProjectState {
   if (layers.reduce((count, l) => count + l.points.length, 0) > 10_000) throw new Error('A project supports at most 10,000 points across all layers.');
   for (const layer of layers) {
     if (layer.params.sourceId && !sourceIds.has(layer.params.sourceId)) throw new Error(`The source for “${layer.name}” is missing.`);
+    if (new Set(layer.points.map(point => point.id)).size !== layer.points.length) throw new Error('Point IDs must be unique within each layer.');
   }
-  const result: ProjectState = { version: 1, name: string(p.name, 'Project name'), layers, settings, appearance, sources };
+  const result: ValidatedProject = { version: 1, name: string(p.name, 'Project name'), layers, settings, appearance, sources };
   if (p.mesh !== undefined) {
     const m = record(p.mesh, 'Mesh');
-    const positionsArray = array(m.positions, 'Mesh positions', 4_500_000);
-    if (!positionsArray.length || positionsArray.length % 3 !== 0) throw new Error('Mesh positions must contain complete 3D vertices.');
-    const positions = samples(positionsArray, positionsArray.length, 'Mesh positions', -1e12, 1e12);
+    const positionsArray = numericArray(m.positions, 'Mesh positions', 4_500_000, typedAssets);
+    if (positionsArray.length < 9 || positionsArray.length % 3 !== 0) throw new Error('Mesh positions must contain at least three complete 3D vertices.');
+    const positions = samples(positionsArray, positionsArray.length, 'Mesh positions', -1e12, 1e12, false, typedAssets);
     const vertexCount = positions.length / 3;
-    let indices: number[] | null = null;
+    let indices: NumericSamples | null = null;
     if (m.indices !== null && m.indices !== undefined) {
-      const indexArray = array(m.indices, 'Mesh indices', 9_000_000);
-      if (indexArray.length % 3 !== 0) throw new Error('Mesh indices must contain complete triangles.');
-      indices = samples(indexArray, indexArray.length, 'Mesh indices', 0, vertexCount - 1, true);
+      const indexArray = numericArray(m.indices, 'Mesh indices', 9_000_000, typedAssets);
+      if (!indexArray.length || indexArray.length % 3 !== 0) throw new Error('Mesh indices must contain at least one complete triangle.');
+      indices = samples(indexArray, indexArray.length, 'Mesh indices', 0, vertexCount - 1, true, typedAssets);
     } else if (vertexCount % 3 !== 0) throw new Error('An unindexed mesh must contain complete triangles.');
     const min: [number, number, number] = [Infinity, Infinity, Infinity];
     const max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
     for (let i = 0; i < positions.length; i++) { const axis = i % 3; min[axis] = Math.min(min[axis], positions[i]); max[axis] = Math.max(max[axis], positions[i]); }
+    if (Math.hypot(...max.map((value, axis) => value - min[axis])) < 1e-10) throw new Error('All mesh vertices occupy the same point.');
     result.mesh = {
       name: string(m.name, 'Mesh name', 512), positions, indices, vertexCount, triangleCount: indices ? indices.length / 3 : vertexCount / 3,
       bounds: { min, max },
-      ...(m.normals === undefined ? {} : { normals: samples(m.normals, positions.length, 'Mesh normals', -1, 1) }),
-      ...(m.uvs === undefined ? {} : { uvs: samples(m.uvs, vertexCount * 2, 'Mesh UVs', -1e6, 1e6) }),
-      ...(m.curvature === undefined ? {} : { curvature: samples(m.curvature, vertexCount, 'Mesh curvature', 0, 1e10) }),
+      ...(m.normals === undefined ? {} : { normals: samples(m.normals, positions.length, 'Mesh normals', -1, 1, false, typedAssets) }),
+      ...(m.uvs === undefined ? {} : { uvs: samples(m.uvs, vertexCount * 2, 'Mesh UVs', -1e6, 1e6, false, typedAssets) }),
+      ...(m.curvature === undefined ? {} : { curvature: samples(m.curvature, vertexCount, 'Mesh curvature', 0, 1e10, false, typedAssets) }),
     };
   }
   result.projection = p.projection === undefined
@@ -147,8 +162,10 @@ function validateProject(value: unknown): ProjectState {
 export function parseProject(text: string): ProjectState {
   if (text.length > MAX_PROJECT_BYTES) throw new Error('Project files must be smaller than 128 MB.');
   let value: unknown;
-  try { value = JSON.parse(text); } catch { throw new Error('This is not a valid Isofield JSON project.'); }
-  return validateProject(value);
+  try { value = JSON.parse(text); } catch { throw new Error('This is not a valid heatmap JSON project.'); }
+  // JSON parsing can only produce ordinary arrays; typed assets are accepted
+  // exclusively by the IndexedDB restoration path below.
+  return validateProject(value) as ProjectState;
 }
 
 export function exportProject(state: ProjectState): string {
@@ -174,7 +191,7 @@ export function serializeProject(state: {
   };
 }
 
-export function hydrateProject(project: ProjectState): { sources: RasterSource[]; mesh?: MeshData; projection: Projection; heightScale: number } {
+export function hydrateProject(project: ValidatedProject): { sources: RasterSource[]; mesh?: MeshData; projection: Projection; heightScale: number } {
   return {
     projection: project.projection ?? (project.mesh?.uvs ? 'uv' : 'xy'),
     heightScale: project.heightScale ?? .32,
@@ -185,5 +202,22 @@ export function hydrateProject(project: ProjectState): { sources: RasterSource[]
       uvs: project.mesh.uvs ? new Float32Array(project.mesh.uvs) : undefined,
       curvature: project.mesh.curvature ? new Float32Array(project.mesh.curvature) : undefined,
     } } : {}),
+  };
+}
+
+/** Validate persisted workspace data without expanding typed assets into JS arrays. */
+export function validateStoredDocument(value: unknown): StudioDocument {
+  const stored = record(value, 'Saved workspace');
+  const project = validateProject({
+    ...stored,
+    version: 1,
+    name: typeof stored.name === 'string' && !stored.name.trim() ? 'Untitled field' : stored.name,
+    mesh: stored.mesh === null ? undefined : stored.mesh,
+  }, true);
+  const hydrated = hydrateProject(project);
+  return {
+    name: project.name, layers: project.layers, settings: project.settings, appearance: project.appearance,
+    sources: hydrated.sources, mesh: hydrated.mesh ?? null,
+    projection: hydrated.projection, heightScale: hydrated.heightScale,
   };
 }

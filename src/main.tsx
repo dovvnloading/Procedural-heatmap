@@ -18,7 +18,7 @@ class ErrorBoundary extends React.Component<
     if (this.state.error)
       return (
         <main className="fatal-error">
-          <img src="./favicon.svg" alt="Isofield" width="48" />
+          <img src="./favicon.svg" alt="Heatmap" width="48" />
           <h1>The workspace encountered an error.</h1>
           <p>{this.state.error}</p>
           <p>Your last saved project remains on this device.</p>

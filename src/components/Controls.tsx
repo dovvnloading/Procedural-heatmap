@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { X, ChevronDown } from "lucide-react";
 
 export function IconButton({
   label,
   children,
   active,
+  className = "",
   ...props
 }: React.ButtonHTMLAttributes<HTMLButtonElement> & {
   label: string;
@@ -13,7 +14,7 @@ export function IconButton({
   return (
     <button
       type="button"
-      className={`icon-button ${active ? "active" : ""} ${props.className || ""}`}
+      className={`icon-button ${active ? "active" : ""} ${className}`}
       title={label}
       aria-label={label}
       aria-pressed={active}
@@ -42,6 +43,7 @@ export function Toggle({
       </span>
       <input
         type="checkbox"
+        aria-label={label}
         checked={checked}
         onChange={(e) => onChange(e.target.checked)}
       />
@@ -49,6 +51,77 @@ export function Toggle({
     </label>
   );
 }
+export function NumericInput({
+  value,
+  min,
+  max,
+  step = 0.01,
+  onChange,
+  ...props
+}: Omit<
+  React.InputHTMLAttributes<HTMLInputElement>,
+  "value" | "min" | "max" | "step" | "onChange" | "type"
+> & {
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  onChange: (value: number) => void;
+}) {
+  const [draft, setDraft] = useState(String(value));
+  const editing = useRef(false);
+  const dirty = useRef(false);
+  const digits = Math.max(0, (String(step).split(".")[1] || "").length);
+  const normalize = (next: number) =>
+    Number(
+      Math.max(
+        min,
+        Math.min(max, min + Math.round((next - min) / step) * step),
+      ).toFixed(digits),
+    );
+  useEffect(() => {
+    if (!editing.current) setDraft(String(value));
+  }, [value]);
+  return (
+    <input
+      {...props}
+      type="number"
+      value={draft}
+      min={min}
+      max={max}
+      step={step}
+      onFocus={() => {
+        editing.current = true;
+        dirty.current = false;
+      }}
+      onChange={(e) => {
+        dirty.current = true;
+        setDraft(e.target.value);
+        const next = e.target.valueAsNumber;
+        if (Number.isFinite(next) && next >= min && next <= max) {
+          const normalized = normalize(next);
+          if (normalized !== value) onChange(normalized);
+        }
+      }}
+      onBlur={() => {
+        editing.current = false;
+        if (!dirty.current) {
+          setDraft(String(value));
+          return;
+        }
+        const parsed = draft.trim() ? Number(draft) : NaN;
+        const next = Number.isFinite(parsed) ? normalize(parsed) : value;
+        if (next !== value) onChange(next);
+        setDraft(String(next));
+        dirty.current = false;
+      }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter") e.currentTarget.blur();
+      }}
+    />
+  );
+}
+
 export function Slider({
   label,
   value,
@@ -70,43 +143,44 @@ export function Slider({
   display?: string;
   hint?: string;
 }) {
-  const digits = step >= 1 ? 0 : step >= 0.1 ? 1 : 2;
+  const id = useId();
+  const progress =
+    max > min
+      ? Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100))
+      : 0;
   return (
-    <label className="slider-control" title={hint}>
+    <div className="slider-control" title={hint}>
       <span className="control-label">
-        <span>{label}</span>
+        <label htmlFor={id}>{label}</label>
         <span className="numeric-value">
-          <input
+          <NumericInput
             aria-label={`${label} value`}
-            type="number"
-            value={Number(value.toFixed(digits))}
+            value={value}
             min={min}
             max={max}
             step={step}
-            onChange={(e) => {
-              if (e.target.value !== "")
-                onChange(Math.max(min, Math.min(max, Number(e.target.value))));
-            }}
+            onChange={onChange}
           />
           {suffix && <span>{suffix}</span>}
           {display && <small>{display}</small>}
         </span>
       </span>
       <input
+        id={id}
         type="range"
         min={min}
         max={max}
         step={step}
         value={value}
         aria-label={label}
-        onChange={(e) => onChange(Number(e.target.value))}
-        style={
-          {
-            "--progress": `${((value - min) / (max - min)) * 100}%`,
-          } as React.CSSProperties
-        }
+        disabled={min === max}
+        onChange={(e) => {
+          const next = Number(e.target.value);
+          if (next !== value) onChange(next);
+        }}
+        style={{ "--progress": `${progress}%` } as React.CSSProperties}
       />
-    </label>
+    </div>
   );
 }
 export function Select({
@@ -157,6 +231,7 @@ export function Section({
   defaultOpen?: boolean;
 }) {
   const [open, setOpen] = useState(defaultOpen);
+  const id = useId();
   return (
     <section className={`control-section ${open ? "open" : ""}`}>
       <div className="section-head">
@@ -164,13 +239,18 @@ export function Section({
           className="section-toggle"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
+          aria-controls={id}
         >
           <ChevronDown size={12} />
           {title}
         </button>
         {trailing}
       </div>
-      {open && <div className="section-body">{children}</div>}
+      {open && (
+        <div className="section-body" id={id}>
+          {children}
+        </div>
+      )}
     </section>
   );
 }
@@ -188,6 +268,7 @@ export function Modal({
   wide?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
+  const titleId = useId();
   const close = useRef(onClose);
   close.current = onClose;
   useEffect(() => {
@@ -197,15 +278,30 @@ export function Modal({
       ?.querySelector<HTMLElement>('button, input, select, [tabindex="0"]')
       ?.focus();
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") close.current();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        close.current();
+        return;
+      }
       if (e.key !== "Tab" || !container) return;
       const focus = Array.from(
         container.querySelectorAll<HTMLElement>(
-          'button:not([disabled]), input, select, textarea, a[href], [tabindex="0"]',
+          'button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), a[href], [tabindex="0"]',
         ),
       ).filter((x) => x.offsetParent !== null);
       const first = focus[0],
         last = focus[focus.length - 1];
+      if (!first) {
+        e.preventDefault();
+        container.focus();
+        return;
+      }
+      if (!container.contains(document.activeElement)) {
+        e.preventDefault();
+        first.focus();
+        return;
+      }
       if (e.shiftKey && document.activeElement === first) {
         e.preventDefault();
         last?.focus();
@@ -230,14 +326,15 @@ export function Modal({
       <div
         role="dialog"
         aria-modal="true"
-        aria-label={title}
+        aria-labelledby={titleId}
+        tabIndex={-1}
         ref={ref}
         className={`modal ${wide ? "wide" : ""}`}
       >
         <div className="modal-header">
           <div>
             {eyebrow && <div className="eyebrow">{eyebrow}</div>}
-            <h2>{title}</h2>
+            <h2 id={titleId}>{title}</h2>
           </div>
           <IconButton label="Close dialog" onClick={onClose}>
             <X size={18} />

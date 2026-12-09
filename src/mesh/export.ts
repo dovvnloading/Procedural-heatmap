@@ -38,7 +38,7 @@ export function sampleMeshField(mesh: MeshData, vertex: number, field: FieldResu
 /** Binary PLY preserves both RGB vertex colors and the normalized scalar field value. */
 export function exportColoredMesh(mesh: MeshData, field: FieldResult, palette: string, projection: Projection, format: 'ply' | 'obj' = 'ply'): Blob {
   if (format === 'obj') {
-    const lines = ['# Isofield vertex-colored OBJ', '# Vertex RGB values are a widely supported OBJ extension; use PLY for explicit scalar values.'];
+    const lines = ['# Vertex-colored field OBJ', '# Vertex RGB values are a widely supported OBJ extension; use PLY for explicit scalar values.'];
     for (let i = 0; i < mesh.vertexCount; i++) {
       const c = paletteColor(sampleMeshField(mesh, i, field, projection), palette);
       lines.push(`v ${mesh.positions[i * 3]} ${mesh.positions[i * 3 + 1]} ${mesh.positions[i * 3 + 2]} ${(c[0] / 255).toFixed(6)} ${(c[1] / 255).toFixed(6)} ${(c[2] / 255).toFixed(6)}`);
@@ -52,7 +52,7 @@ export function exportColoredMesh(mesh: MeshData, field: FieldResult, palette: s
     return new Blob([lines.join('\n') + '\n'], { type: 'text/plain' });
   }
   const triangleCount = (mesh.indices?.length ?? mesh.vertexCount) / 3;
-  const header = new TextEncoder().encode(`ply\nformat binary_little_endian 1.0\ncomment Isofield scalar field and vertex colors\nelement vertex ${mesh.vertexCount}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nproperty float field\nelement face ${triangleCount}\nproperty list uchar uint vertex_indices\nend_header\n`);
+  const header = new TextEncoder().encode(`ply\nformat binary_little_endian 1.0\ncomment Scalar field and vertex colors\nelement vertex ${mesh.vertexCount}\nproperty float x\nproperty float y\nproperty float z\nproperty uchar red\nproperty uchar green\nproperty uchar blue\nproperty float field\nelement face ${triangleCount}\nproperty list uchar uint vertex_indices\nend_header\n`);
   const buffer = new ArrayBuffer(mesh.vertexCount * 19 + triangleCount * 13);
   const view = new DataView(buffer); let offset = 0;
   for (let i = 0; i < mesh.vertexCount; i++) {

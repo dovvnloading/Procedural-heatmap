@@ -17,7 +17,14 @@ import {
 import type { FieldLayer, LayerParams, FieldPoint } from "../types";
 import type { StudioDocument } from "../presets";
 import { PALETTES, paletteGradient } from "../engine/palettes";
-import { IconButton, Section, Select, Slider, Toggle } from "./Controls";
+import {
+  IconButton,
+  NumericInput,
+  Section,
+  Select,
+  Slider,
+  Toggle,
+} from "./Controls";
 
 export function LayerIcon({
   type,
@@ -92,17 +99,15 @@ export default function Inspector({
       `setting-${key}`,
     );
   return (
-    <aside className="inspector panel">
+    <aside className="inspector panel" aria-label="Layers and controls">
       <div className="panel-heading">
         <span>
-          <Layers3 size={15} /> Field stack
+          <Layers3 size={16} /> Layers
         </span>
-        <span className="count">
-          {doc.layers.length.toString().padStart(2, "0")}
-        </span>
+        <span className="count">{doc.layers.length}</span>
       </div>
       <div className="layer-stack">
-        {[...doc.layers].reverse().map((layer, i) => (
+        {[...doc.layers].reverse().map((layer) => (
           <div
             key={layer.id}
             className={`layer-row ${selectedId === layer.id ? "selected" : ""} ${!layer.enabled ? "disabled" : ""}`}
@@ -119,11 +124,14 @@ export default function Inspector({
                 <strong>{layer.name}</strong>
                 <small>
                   {layer.type === "noise"
-                    ? layer.params.noiseKind.toUpperCase()
+                    ? layer.params.noiseKind
                     : layer.type === "radial"
-                      ? `${layer.points.length} SOURCES`
-                      : layer.type.toUpperCase()}{" "}
-                  <span>·</span> {Math.round(layer.opacity * 100)}%
+                      ? `${layer.points.length} points`
+                      : layer.type}{" "}
+                  <span>·</span>{" "}
+                  {layer.enabled
+                    ? `${Math.round(layer.opacity * 100)}%`
+                    : "Hidden"}
                 </small>
               </span>
             </button>
@@ -146,7 +154,6 @@ export default function Inspector({
         {selected && (
           <>
             <div className="selected-layer-heading">
-              <span className="eyebrow">SELECTED LAYER</span>
               <div>
                 <input
                   aria-label="Layer name"
@@ -186,18 +193,7 @@ export default function Inspector({
                 </div>
               </div>
             </div>
-            <Section
-              title="Generator"
-              trailing={
-                <span className="type-badge">
-                  {selected.type === "noise"
-                    ? "PROCEDURAL"
-                    : selected.type === "curvature"
-                      ? "GEOMETRY"
-                      : "FIELD"}
-                </span>
-              }
-            >
+            <Section title="Generator" key={selected.id}>
               {selected.type === "noise" && (
                 <>
                   <Select
@@ -260,13 +256,13 @@ export default function Inspector({
                     />
                     <label className="inline-input">
                       <span>Seed offset</span>
-                      <input
+                      <NumericInput
                         aria-label="Layer seed offset"
-                        type="number"
+                        min={-2147483648}
+                        max={2147483647}
+                        step={1}
                         value={selected.params.seed}
-                        onChange={(e) =>
-                          param("seed", Number(e.target.value) | 0)
-                        }
+                        onChange={(v) => param("seed", v)}
                       />
                     </label>
                   </details>
@@ -304,11 +300,13 @@ export default function Inspector({
                     onChange={(v) => param("falloff", v)}
                   />
                   <button className="subtle-action" onClick={onBrush}>
-                    <Plus size={13} /> Place influence on canvas <kbd>B</kbd>
+                    <Plus size={13} /> Add points <kbd>B</kbd>
                   </button>
                   <div className="point-summary">
                     <span>{selected.points.length} influence points</span>
-                    <span>Normalized XY</span>
+                    {selected.points.length > 200 && (
+                      <span>First 200 handles shown</span>
+                    )}
                   </div>
                   {point && (
                     <div className="point-editor">
@@ -325,21 +323,13 @@ export default function Inspector({
                         {(["x", "y"] as const).map((axis) => (
                           <label key={axis}>
                             {axis.toUpperCase()}
-                            <input
+                            <NumericInput
                               aria-label={`Influence ${axis}`}
-                              type="number"
-                              step=".01"
-                              min="0"
-                              max="1"
-                              value={Number(point[axis].toFixed(3))}
-                              onChange={(e) =>
-                                patchPoint({
-                                  [axis]: Math.max(
-                                    0,
-                                    Math.min(1, Number(e.target.value)),
-                                  ),
-                                })
-                              }
+                              min={0}
+                              max={1}
+                              step={0.001}
+                              value={point[axis]}
+                              onChange={(v) => patchPoint({ [axis]: v })}
                             />
                           </label>
                         ))}
@@ -487,10 +477,7 @@ export default function Inspector({
             </Section>
           </>
         )}
-        <Section
-          title="Color mapping"
-          trailing={<span className="small-dot" />}
-        >
+        <Section title="Appearance">
           <Select
             label="Palette"
             value={doc.appearance.palette}
@@ -502,8 +489,8 @@ export default function Inspector({
             style={{ background: paletteGradient(doc.appearance.palette) }}
           />
           <div className="palette-labels">
-            <span>LOW</span>
-            <span>HIGH</span>
+            <span>0</span>
+            <span>1</span>
           </div>
           <div className="palette-options">
             {PALETTES.map((p) => (
@@ -579,9 +566,6 @@ export default function Inspector({
             onChange={(v) => setting("invert", v)}
           />
         </Section>
-        <div className="inspector-end">
-          <span className="small-dot" /> FLOAT32 FIELD PIPELINE
-        </div>
       </div>
     </aside>
   );

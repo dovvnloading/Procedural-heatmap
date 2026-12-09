@@ -73,7 +73,7 @@ export function validateSVG(text: string): void {
 
 type RawPoint = { x: number; y: number; strength: number; radius: number };
 function numeric(value: unknown, label: string): number {
-  if (value === null || value === undefined || typeof value === 'boolean' || (typeof value === 'string' && !value.trim())) throw new Error(`${label} must be a finite number.`);
+  if ((typeof value !== 'number' && typeof value !== 'string') || (typeof value === 'string' && !value.trim())) throw new Error(`${label} must be a finite number.`);
   const number = typeof value === 'number' ? value : Number(value);
   if (!Number.isFinite(number)) throw new Error(`${label} must be a finite number.`);
   return number;
