@@ -1403,12 +1403,12 @@ export default function App() {
                     : "Scalar field"}
                 </strong>
                 <span className="viewport-title-separator">/</span>
-                <span>{doc.settings.resolution}²</span>
+                <span>{field && computing ? field.width : doc.settings.resolution}²</span>
               </div>
               <span className="computation-label">
                 {computing ? (
                   <>
-                    <LoaderCircle size={11} className="spinning" /> Updating
+                    <LoaderCircle size={11} className="spinning" /> {field && field.width < doc.settings.resolution ? "Preview · refining" : "Updating"}
                   </>
                 ) : error ? (
                   "Preview unavailable"

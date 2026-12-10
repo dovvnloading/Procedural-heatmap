@@ -23,7 +23,8 @@ export interface FieldResult {
   stats: { min: number; max: number; mean: number; std: number; active: number; histogram: number[] };
   elapsed: number;
 }
-export interface FieldRequest { id: number; layers: FieldLayer[]; settings: FieldSettings; sources: RasterSource[] }
+/** Omit sources only when reusing assets already registered in this worker. */
+export interface FieldRequest { id: number; layers: FieldLayer[]; settings: FieldSettings; sources?: RasterSource[]; cache?: boolean }
 export interface MeshData {
   name: string; positions: Float32Array; indices: Uint32Array | null;
   normals?: Float32Array; uvs?: Float32Array; curvature?: Float32Array;

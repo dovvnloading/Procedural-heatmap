@@ -1,6 +1,7 @@
 import type { FieldLayer, FieldResult, FieldSettings, RasterSource } from '../types';
 import { Noise2D, fract, hash32, periodicNoise, smoothstep } from './noise';
 import { createPointSampler } from './points';
+import type { LayerCache } from './layer-cache';
 
 const clamp = (value: number, min = 0, max = 1): number => Math.max(min, Math.min(max, value));
 const finite = (value: number, fallback: number): number => Number.isFinite(value) ? value : fallback;
@@ -118,7 +119,7 @@ function composite(base: number, value: number, opacity: number, blend: FieldLay
 }
 
 /** Generate a square scalar field. Layers are ordered from base to top. */
-export function computeField(layers: FieldLayer[], settings: FieldSettings, sources: RasterSource[] = []): FieldResult {
+export function computeField(layers: FieldLayer[], settings: FieldSettings, sources: RasterSource[] = [], cache?: LayerCache): FieldResult {
   const started = performance.now();
   const resolution = Math.round(finite(settings.resolution, 512));
   if (resolution < 2 || resolution > 4096) throw new Error('Field resolution must be between 2 and 4096.');
@@ -129,7 +130,13 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
   let first = true;
   for (const layer of layers) {
     if (!layer.enabled || layer.opacity <= 0) continue;
-    const sample = layerSampler(layer, settings, sourceMap);
+    const cached = cache?.getOrCreate(cache.key(layer, settings, sourceMap.get(layer.params.sourceId || '')), pixels, output => {
+      const sample = layerSampler(layer, settings, sourceMap);
+      for (let y = 0; y < resolution; y++) for (let x = 0; x < resolution; x++) {
+        output[y * resolution + x] = sample(x / (resolution - 1), y / (resolution - 1));
+      }
+    });
+    const sample = cached ? undefined : layerSampler(layer, settings, sourceMap);
     const opacity = clamp(finite(layer.opacity, 1));
     const contrast = clamp(finite(layer.params.contrast, 1), 0, 20);
     const invert = layer.params.invert;
@@ -137,7 +144,7 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
       const v = y / (resolution - 1);
       for (let x = 0; x < resolution; x++) {
         const index = y * resolution + x;
-        let value = sample(x / (resolution - 1), v);
+        let value = cached ? cached[index] : sample!(x / (resolution - 1), v);
         if (invert) value = 1 - value;
         value = (value - 0.5) * contrast + 0.5;
         values[index] = first ? value * opacity : composite(values[index], value, opacity, layer.blend);

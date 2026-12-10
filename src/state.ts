@@ -187,6 +187,7 @@ export function useField(doc: StudioDocument) {
   const worker = useRef<Worker | null>(null),
     sequence = useRef(0);
   const running = useRef(false);
+  const registeredSources = useRef<StudioDocument['sources'] | null>(null);
   const [field, setField] = useState<FieldResult | null>(null);
   const [computing, setComputing] = useState(true),
     [error, setError] = useState("");
@@ -201,85 +202,79 @@ export function useField(doc: StudioDocument) {
   useEffect(() => {
     const id = ++sequence.current;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let refineTimer: ReturnType<typeof setTimeout> | undefined;
+    let disposed = false;
     setComputing(true);
     setError("");
-    const timer = window.setTimeout(() => {
-      const fail = (message: string) => {
-        if (id !== sequence.current) return;
-        clearTimeout(deadline);
-        worker.current?.terminate();
-        worker.current = null;
-        running.current = false;
-        // A previous field is no longer a valid result for the current controls.
-        setField(null);
-        setError(message);
-        setComputing(false);
-      };
+    const fail = (message: string) => {
+      if (disposed || id !== sequence.current) return;
+      clearTimeout(deadline);
+      worker.current?.terminate();
+      worker.current = null;
+      registeredSources.current = null;
+      running.current = false;
+      setField(null);
+      setError(message);
+      setComputing(false);
+    };
+    const request = (preview: boolean) => {
+      if (disposed || id !== sequence.current) return;
       try {
-        const instance =
-          worker.current ??
-          new Worker(new URL("./engine/field.worker.ts", import.meta.url), {
-            type: "module",
-          });
+        const instance = worker.current ??
+          new Worker(new URL("./engine/field.worker.ts", import.meta.url), { type: "module" });
+        if (worker.current !== instance) registeredSources.current = null;
         worker.current = instance;
         running.current = true;
-        instance.onmessage = (
-          e: MessageEvent<{ id: number; result?: FieldResult; error?: string }>,
-        ) => {
-          if (
-            worker.current !== instance ||
-            e.data.id !== id ||
-            id !== sequence.current
-          )
+        instance.onmessage = (e: MessageEvent<{ id: number; result?: FieldResult; error?: string }>) => {
+          if (disposed || worker.current !== instance || e.data.id !== id || id !== sequence.current) return;
+          clearTimeout(deadline);
+          running.current = false;
+          if (preview) {
+            // A preview can exceed a point-field budget even when the full
+            // resolution can use FFT acceleration. Try the requested size.
+            if (e.data.result) setField(e.data.result);
+            refineTimer = setTimeout(() => request(false), 180);
             return;
+          }
           if (!e.data.result) {
             fail(e.data.error || "The field could not be generated.");
             return;
           }
-          clearTimeout(deadline);
-          running.current = false;
           setField(e.data.result);
           setError("");
           setComputing(false);
         };
-        instance.onerror = (e) => {
+        instance.onerror = e => {
           if (worker.current !== instance || !running.current) return;
           e.preventDefault();
-          fail(
-            e.message ||
-              "The field worker could not run. Change a setting to retry.",
-          );
+          fail(e.message || "The field worker could not run. Change a setting to retry.");
         };
         instance.onmessageerror = () => {
-          if (worker.current === instance && running.current)
-            fail(
-              "The field result could not be read. Change a setting to retry.",
-            );
+          if (worker.current === instance && running.current) fail("The field result could not be read. Change a setting to retry.");
         };
-        deadline = setTimeout(() => {
-          fail(
-            "Field generation exceeded two minutes. Reduce the resolution or simplify the layers.",
-          );
-        }, 120000);
+        deadline = setTimeout(() => fail("Field generation exceeded two minutes. Reduce the resolution or simplify the layers."), 120000);
         instance.postMessage({
-          id,
-          layers: doc.layers,
-          settings: doc.settings,
-          sources: doc.sources,
+          id, layers: doc.layers,
+          settings: preview ? { ...doc.settings, resolution: 256 } : doc.settings,
+          ...(registeredSources.current !== doc.sources ? { sources: doc.sources } : {}),
+          cache: true,
         });
+        registeredSources.current = doc.sources;
       } catch (e) {
-        fail(
-          e instanceof Error ? e.message : "The field worker could not start.",
-        );
+        fail(e instanceof Error ? e.message : "The field worker could not start.");
       }
-    }, 110);
+    };
+    const timer = window.setTimeout(() => request(doc.settings.resolution > 512), 110);
     return () => {
+      disposed = true;
       clearTimeout(timer);
+      clearTimeout(refineTimer);
       clearTimeout(deadline);
-      // Cancel obsolete work immediately. An idle worker is reused by the next edit.
+      // Terminate in-flight obsolete computation; retain idle cached workers.
       if (running.current) {
         worker.current?.terminate();
         worker.current = null;
+        registeredSources.current = null;
         running.current = false;
       }
     };

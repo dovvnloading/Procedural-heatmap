@@ -100,7 +100,7 @@ Scalar exports contain the generated field values without palette, contour, or l
 
 ## Privacy, persistence, and practical limits
 
-Source files are decoded and processed locally. Field computation runs in a Web Worker, and mesh display uses WebGL. The app contains no analytics, asset-upload service, or external processing endpoint. The site host still receives normal requests for the application files.
+Source files are decoded and processed locally. Field computation runs in a Web Worker, and mesh display uses WebGL. Interactive fields above 512² show a 256² preview before refining to the requested resolution. Completed worker computations reuse unchanged generator samples in a bounded 64 MiB LRU cache; source assets are registered once per idle worker and replaced when the project assets change. Obsolete in-flight computation is still terminated to avoid stale results. Exports always compute the requested output resolution. The app contains no analytics, asset-upload service, or external processing endpoint. The site host still receives normal requests for the application files.
 
 Autosave uses the browser's local IndexedDB storage. Saved data is validated before restoration; changes are saved in order, and a storage failure is reported in the workspace. Clearing site data, changing browsers, or using private browsing can remove that state. Download a project file for a durable, portable backup.
 

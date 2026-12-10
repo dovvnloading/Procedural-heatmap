@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeField, sampleField } from '../src/engine/field.ts';
+import { LayerCache } from '../src/engine/layer-cache';
 import { paletteColor, renderFieldPixels, PALETTES } from '../src/engine/palettes.ts';
 import type { FieldLayer, FieldSettings, RasterSource } from '../src/types.ts';
 
@@ -246,4 +247,34 @@ test('large noncompact jobs fail before evaluation instead of silently discardin
   const l = layer({ type: 'data', points: pointFixture(5000) });
   l.params.distanceMode = 'inverse';
   assert.throws(() => computeField([l], { ...settings, resolution: 512 }), /direct evaluation budget.*no points were sampled or discarded/);
+});
+
+test('cached samples preserve reference results and reuse generators for output/blend edits', () => {
+  const cache = new LayerCache();
+  const original = layer();
+  const a = computeField([original], settings, [], cache);
+  assert.deepEqual(a.values, computeField([original], settings).values);
+  const changed = { ...original, opacity: .4, params: { ...original.params, contrast: 1.2, invert: true } };
+  const updated = { ...settings, gamma: 1.8, normalize: true };
+  assert.deepEqual(computeField([changed], updated, [], cache).values, computeField([changed], updated).values);
+  assert.equal(cache.hits, 1);
+  assert.equal(cache.misses, 1);
+  computeField([changed], { ...updated, seed: 999 }, [], cache);
+  assert.equal(cache.misses, 2);
+});
+
+test('layer cache invalidates replaced source objects and bounds retained bytes', () => {
+  const cache = new LayerCache(16384);
+  const l = layer({ type: 'image' });
+  l.params.sourceId = 'image';
+  const a = { id: 'image', name: 'a', width: 1, height: 1, data: new Float32Array([.2]) };
+  const b = { ...a, data: new Float32Array([.7]) };
+  assert.notDeepEqual(computeField([l], settings, [a], cache).values, computeField([l], settings, [b], cache).values);
+  assert.equal(cache.misses, 2);
+  for (let i = 0; i < 10; i++) computeField([layer()], { ...settings, seed: i }, [], cache);
+  assert.ok(cache.byteLength <= cache.budget);
+  const misses = cache.misses;
+  computeField([l], { ...settings, resolution: 64 }, [a], cache);
+  assert.equal(cache.misses, misses + 1);
+  assert.ok(cache.byteLength <= cache.budget);
 });
