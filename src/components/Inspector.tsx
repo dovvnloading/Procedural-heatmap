@@ -14,7 +14,8 @@ import {
   ArrowUpRight,
   SlidersHorizontal,
 } from "lucide-react";
-import type { FieldLayer, LayerParams, FieldPoint } from "../types";
+import type { FieldLayer, LayerParams, FieldPoint, FieldModifier, FieldResult } from "../types";
+import { makeModifier, MAX_MODIFIERS } from "../engine/modifiers";
 import type { StudioDocument } from "../presets";
 import { PALETTES, paletteGradient } from "../engine/palettes";
 import { MIN_CONTOURS, MAX_CONTOURS } from "../engine/contours";
@@ -48,6 +49,8 @@ export function LayerIcon({
 }
 export default function Inspector({
   doc,
+  field,
+  computing,
   selectedId,
   onSelect,
   update,
@@ -64,6 +67,8 @@ export default function Inspector({
   onBake,
 }: {
   doc: StudioDocument;
+  field: FieldResult | null;
+  computing: boolean;
   selectedId: string;
   onSelect: (id: string) => void;
   update: (fn: (d: StudioDocument) => StudioDocument, key?: string) => void;
@@ -81,6 +86,17 @@ export default function Inspector({
 }) {
   const selected = doc.layers.find((l) => l.id === selectedId),
     point = selected?.points.find((p) => p.id === selectedPoint);
+  const modifiers = selected?.modifiers ?? [];
+  const setModifiers = (next: FieldModifier[], key?: string) => {
+    if (selected) patchLayer(selected.id, { modifiers: next }, key);
+  };
+  const patchModifier = (index: number, modifier: FieldModifier, key?: string) => setModifiers(modifiers.map((m, i) => i === index ? modifier : m), key);
+  const moveModifier = (index: number, direction: number) => {
+    const next = [...modifiers], target = index + direction;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    setModifiers(next);
+  };
   const param = <K extends keyof LayerParams>(key: K, value: LayerParams[K]) =>
     patchParams({ [key]: value }, `param-${key}`);
   const appearance = <K extends keyof StudioDocument["appearance"]>(
@@ -431,6 +447,38 @@ export default function Inspector({
                 </>
               )}
             </Section>
+            <Section title="Modifiers" defaultOpen={false}>
+              {modifiers.map((modifier, i) => (
+                <div className="advanced" key={i}>
+                  <Select label={`Modifier ${i + 1}`} value={modifier.kind}
+                    onChange={v => patchModifier(i, makeModifier(v as FieldModifier["kind"]))}
+                    options={[
+                      { value: "smooth", label: "Smooth curve" },
+                      { value: "threshold", label: "Threshold" },
+                      { value: "terrace", label: "Terrace" },
+                      { value: "levels", label: "Levels" },
+                      { value: "invert", label: "Invert" },
+                    ]} />
+                  {modifier.kind === "threshold" && <>
+                    <Slider label="Threshold" min={0} max={1} value={modifier.cutoff} onChange={v => patchModifier(i, { ...modifier, cutoff: v }, `modifier-${i}-cutoff`)} />
+                    <Slider label="Softness" min={0} max={1} value={modifier.softness} onChange={v => patchModifier(i, { ...modifier, softness: v }, `modifier-${i}-softness`)} />
+                  </>}
+                  {modifier.kind === "terrace" && <Slider label="Terrace steps" min={1} max={64} step={1} value={modifier.steps} onChange={v => patchModifier(i, { ...modifier, steps: v }, `modifier-${i}-steps`)} />}
+                  {modifier.kind === "levels" && <>
+                    <Slider label="Modifier black point" min={0} max={Math.max(0, modifier.high - .01)} value={modifier.low} onChange={v => patchModifier(i, { ...modifier, low: Math.min(v, modifier.high - .0001) }, `modifier-${i}-low`)} />
+                    <Slider label="Modifier white point" min={Math.min(1, modifier.low + .01)} max={1} value={modifier.high} onChange={v => patchModifier(i, { ...modifier, high: Math.max(v, modifier.low + .0001) }, `modifier-${i}-high`)} />
+                  </>}
+                  <div className="bake-actions">
+                    <IconButton label={`Move modifier ${i + 1} up`} disabled={i === 0} onClick={() => moveModifier(i, -1)}><ArrowUp size={12}/></IconButton>
+                    <IconButton label={`Move modifier ${i + 1} down`} disabled={i === modifiers.length - 1} onClick={() => moveModifier(i, 1)}><ArrowDown size={12}/></IconButton>
+                    <IconButton label={`Remove modifier ${i + 1}`} onClick={() => setModifiers(modifiers.filter((_, index) => index !== i))}><Trash2 size={12}/></IconButton>
+                  </div>
+                </div>
+              ))}
+              <button className="subtle-action" disabled={modifiers.length >= MAX_MODIFIERS} onClick={() => setModifiers([...modifiers, makeModifier("smooth")])}>
+                <Plus size={13}/> Add modifier
+              </button>
+            </Section>
             <Section title="Compositing" defaultOpen={false}>
               <Select
                 label="Blend mode"
@@ -539,6 +587,15 @@ export default function Inspector({
           )}
         </Section>
         <Section title="Output levels" defaultOpen={false}>
+          <Toggle label="Lock normalization range" detail="Keep the raw range stable across edits and export sizes" checked={Boolean(doc.settings.normalizationRange)} onChange={enabled => {
+            if (!enabled) setting("normalizationRange", undefined);
+            else if (!computing && field?.rawRange && field.rawRange.max - field.rawRange.min > 1e-10) {
+              const range = field.rawRange;
+              update(d => ({ ...d, settings: { ...d.settings, normalize: true, normalizationRange: range } }));
+            }
+          }} />
+          {doc.settings.normalizationRange && <div className="point-summary"><span>Locked raw range</span><span>{doc.settings.normalizationRange.min.toPrecision(4)} → {doc.settings.normalizationRange.max.toPrecision(4)}</span></div>}
+          {!doc.settings.normalizationRange && (computing || !field?.rawRange || field.rawRange.max - field.rawRange.min <= 1e-10) && <div className="point-summary"><span>Wait for a nonconstant full-resolution field to lock its range.</span></div>}
           <Slider
             label="Black point"
             value={doc.settings.min}

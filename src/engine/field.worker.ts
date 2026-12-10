@@ -13,7 +13,7 @@ worker.onmessage = (event: MessageEvent<FieldRequest>) => {
       // Structured-cloned replacements must never reuse cached asset samples.
       cache.clear();
     }
-    const result = computeField(layers, settings, sources, event.data.cache ? cache : undefined);
+    const result = computeField(layers, settings, sources, event.data.cache ? cache : undefined, event.data.rawOutput);
     worker.postMessage({ id, result }, [result.values.buffer]);
   } catch (error) {
     worker.postMessage({ id, error: error instanceof Error ? error.message : 'Field generation failed.' });

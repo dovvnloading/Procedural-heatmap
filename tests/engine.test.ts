@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { computeField, sampleField } from '../src/engine/field.ts';
 import { LayerCache } from '../src/engine/layer-cache';
+import { compileModifiers } from '../src/engine/modifiers';
 import { paletteColor, renderFieldPixels, PALETTES } from '../src/engine/palettes.ts';
 import type { FieldLayer, FieldSettings, RasterSource } from '../src/types.ts';
 
@@ -277,4 +278,36 @@ test('layer cache invalidates replaced source objects and bounds retained bytes'
   computeField([l], { ...settings, resolution: 64 }, [a], cache);
   assert.equal(cache.misses, misses + 1);
   assert.ok(cache.byteLength <= cache.budget);
+});
+
+test('ordered modifiers are non-destructive and reusable with generator cache', () => {
+  const original = layer({ type: 'gradient' });
+  original.params.angle = 0; original.params.offset = 0;
+  const cache = new LayerCache();
+  const baseline = computeField([original], settings, [], cache);
+  const modified: FieldLayer = { ...original, modifiers: [{ kind: 'threshold', cutoff: .5, softness: 0 }, { kind: 'invert' }] };
+  const result = computeField([modified], settings, [], cache);
+  assert.equal(result.values[0], 1);
+  assert.equal(result.values[31], 0);
+  assert.equal(cache.hits, 1);
+  assert.equal(baseline.values[0], 0);
+  assert.equal(baseline.values[31], 1);
+  assert.equal(compileModifiers([{ kind: 'terrace', steps: 4 }])(.62), .5);
+  assert.equal(compileModifiers([{ kind: 'levels', low: .25, high: .75 }])(.5), .5);
+  assert.equal(compileModifiers([{ kind: 'threshold', cutoff: .5, softness: .2 }])(.5), .5);
+});
+
+test('locked normalization and raw output preserve unmapped scalar values', () => {
+  const source = { id: 'r', name: 'r', width: 2, height: 1, data: new Float32Array([-2, 4]) };
+  const l = layer({ type: 'image' }); l.params.sourceId = 'r';
+  const mapped = computeField([l], { ...settings, normalize: true, normalizationRange: { min: -4, max: 4 } }, [source]);
+  assert.equal(mapped.values[0], .25);
+  assert.equal(mapped.values[31], 1);
+  assert.deepEqual(mapped.rawRange, { min: -2, max: 4 });
+  const raw = computeField([l], { ...settings, normalize: true, invert: true, gamma: 2 }, [source], undefined, true);
+  assert.equal(raw.values[0], -2);
+  assert.equal(raw.values[31], 4);
+  assert.equal(raw.stats.min, -2);
+  assert.equal(raw.stats.max, 4);
+  assert.equal(raw.stats.histogram.reduce((a, b) => a + b, 0), raw.values.length);
 });

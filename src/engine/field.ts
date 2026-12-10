@@ -2,6 +2,7 @@ import type { FieldLayer, FieldResult, FieldSettings, RasterSource } from '../ty
 import { Noise2D, fract, hash32, periodicNoise, smoothstep } from './noise';
 import { createPointSampler } from './points';
 import type { LayerCache } from './layer-cache';
+import { compileModifiers } from './modifiers';
 
 const clamp = (value: number, min = 0, max = 1): number => Math.max(min, Math.min(max, value));
 const finite = (value: number, fallback: number): number => Number.isFinite(value) ? value : fallback;
@@ -119,7 +120,7 @@ function composite(base: number, value: number, opacity: number, blend: FieldLay
 }
 
 /** Generate a square scalar field. Layers are ordered from base to top. */
-export function computeField(layers: FieldLayer[], settings: FieldSettings, sources: RasterSource[] = [], cache?: LayerCache): FieldResult {
+export function computeField(layers: FieldLayer[], settings: FieldSettings, sources: RasterSource[] = [], cache?: LayerCache, rawOutput = false): FieldResult {
   const started = performance.now();
   const resolution = Math.round(finite(settings.resolution, 512));
   if (resolution < 2 || resolution > 4096) throw new Error('Field resolution must be between 2 and 4096.');
@@ -140,6 +141,7 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
     const opacity = clamp(finite(layer.opacity, 1));
     const contrast = clamp(finite(layer.params.contrast, 1), 0, 20);
     const invert = layer.params.invert;
+    const modify = layer.modifiers?.length ? compileModifiers(layer.modifiers) : undefined;
     for (let y = 0; y < resolution; y++) {
       const v = y / (resolution - 1);
       for (let x = 0; x < resolution; x++) {
@@ -147,6 +149,7 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
         let value = cached ? cached[index] : sample!(x / (resolution - 1), v);
         if (invert) value = 1 - value;
         value = (value - 0.5) * contrast + 0.5;
+        if (modify) value = modify(value);
         values[index] = first ? value * opacity : composite(values[index], value, opacity, layer.blend);
       }
     }
@@ -158,8 +161,13 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
     rawMin = Math.min(rawMin, values[i]);
     rawMax = Math.max(rawMax, values[i]);
   }
-  const span = rawMax - rawMin;
+  const locked = settings.normalizationRange;
+  const rangeMin = locked?.min ?? rawMin, rangeMax = locked?.max ?? rawMax;
+  const span = rangeMax - rangeMin;
   const normalize = settings.normalize && span > 1e-10;
+  // Raw exports retain pre-mapping Float32 values. Their histogram is relative to the raw range.
+  const rawSpan = rawMax - rawMin;
+  const bin = (value: number) => Math.min(63, Math.max(0, Math.floor((rawOutput ? (rawSpan > 0 ? (value - rawMin) / rawSpan : 0) : value) * 64)));
   const low = clamp(finite(settings.min, 0));
   const high = clamp(finite(settings.max, 1));
   const levelSpan = Math.max(0.0001, high - low);
@@ -168,10 +176,13 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
   let min = Infinity, max = -Infinity, sum = 0, squareSum = 0, active = 0;
   const histogram = new Array<number>(64).fill(0);
   for (let i = 0; i < pixels; i++) {
-    let value = normalize ? (values[i] - rawMin) / span : values[i];
-    value = clamp((value - low) / levelSpan);
-    if (settings.invert) value = 1 - value;
-    if (gamma !== 1) value = Math.pow(value, exponent);
+    let value = values[i];
+    if (!rawOutput) {
+      if (normalize) value = (value - rangeMin) / span;
+      value = clamp((value - low) / levelSpan);
+      if (settings.invert) value = 1 - value;
+      if (gamma !== 1) value = Math.pow(value, exponent);
+    }
     values[i] = value;
     // Statistics describe the Float32 data actually returned and exported,
     // including values that round onto a histogram or threshold boundary.
@@ -179,7 +190,7 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
     min = Math.min(min, value); max = Math.max(max, value);
     sum += value; squareSum += value * value;
     if (value > 0.5) active++;
-    histogram[Math.min(63, Math.floor(value * 64))]++;
+    histogram[bin(value)]++;
   }
   // Explicitly match the stored edges. This also eliminates floating-point drift
   // from nonlinear radial falloffs at opposite representations of the same UV.
@@ -193,7 +204,7 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
       min = Math.min(min, value); max = Math.max(max, value);
       sum += value; squareSum += value * value;
       if (value > 0.5) active++;
-      histogram[Math.min(63, Math.floor(value * 64))]++;
+      histogram[bin(value)]++;
     }
   }
   const mean = sum / pixels;
@@ -201,5 +212,6 @@ export function computeField(layers: FieldLayer[], settings: FieldSettings, sour
     values, width: resolution, height: resolution,
     stats: { min, max, mean, std: Math.sqrt(Math.max(0, squareSum / pixels - mean * mean)), active: active / pixels, histogram },
     elapsed: performance.now() - started,
+    rawRange: { min: rawMin, max: rawMax },
   };
 }

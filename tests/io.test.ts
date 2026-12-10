@@ -200,3 +200,15 @@ test('contour levels are interior, shared and bounded for legacy projects', () =
   saved.appearance.contourCount = 100;
   assert.equal(parseProject(JSON.stringify(saved)).appearance.contourCount, 64);
 });
+
+test('modifier stacks and locked normalization ranges survive project round trips', () => {
+  const doc = presetDocument('terrain');
+  doc.layers[0].modifiers = [{ kind: 'levels', low: .2, high: .8 }, { kind: 'threshold', cutoff: .5, softness: .1 }, { kind: 'invert' }];
+  doc.settings.normalizationRange = { min: -.5, max: 2 };
+  const saved = serializeProject(doc);
+  const restored = parseProject(exportProject(saved));
+  assert.deepEqual(restored.layers[0].modifiers, doc.layers[0].modifiers);
+  assert.deepEqual(restored.settings.normalizationRange, doc.settings.normalizationRange);
+  saved.layers[0].modifiers = [{ kind: 'levels', low: .8, high: .2 }];
+  assert.throws(() => parseProject(JSON.stringify(saved)), /white point/);
+});

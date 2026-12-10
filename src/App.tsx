@@ -83,7 +83,7 @@ import {
 } from "./components/Controls";
 
 type View = "field" | "surface" | "split";
-type ExportFormat = "png" | "png16" | "gray" | "csv" | "svg" | "ply" | "obj";
+type ExportFormat = "png" | "png16" | "gray" | "csv" | "rawcsv" | "svg" | "ply" | "obj";
 const FILE_ACCEPT =
   ".png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.svg,.obj,.stl,.ply,.glb,.gltf,.csv,.tsv,.json,.geojson";
 const FORMATS: {
@@ -121,6 +121,12 @@ const FORMATS: {
     name: "Scalar samples",
     detail: "Float32 scalar grid",
     badge: "CSV",
+  },
+  {
+    id: "rawcsv",
+    name: "Raw scalar samples",
+    detail: "Before output levels & normalization",
+    badge: "CSV · RAW",
   },
   {
     id: "ply",
@@ -813,8 +819,8 @@ export default function App() {
     setExportAsset(null);
     try {
       const res =
-        exportFormat === "csv" ? Math.min(exportSize, 1024) : exportSize;
-      const generated = await generateExport(doc, res, controller.signal);
+        (exportFormat === "csv" || exportFormat === "rawcsv") ? Math.min(exportSize, 1024) : exportSize;
+      const generated = await generateExport(doc, res, controller.signal, exportFormat === "rawcsv");
       let blob: Blob,
         extension: string = exportFormat;
       if (exportFormat === "png") {
@@ -832,7 +838,7 @@ export default function App() {
         extension = "png";
       } else if (exportFormat === "svg")
         blob = exportContoursSVG(generated, doc.appearance.contourCount);
-      else if (exportFormat === "csv") blob = exportCSV(generated);
+      else if (exportFormat === "csv" || exportFormat === "rawcsv") { blob = exportCSV(generated); extension = "csv"; }
       else {
         blob = exportColoredMesh(
           doc.mesh || createHeightfieldMesh(generated, heightScale),
@@ -1618,6 +1624,8 @@ export default function App() {
 
         <Inspector
           doc={doc}
+          field={field}
+          computing={computing}
           selectedId={selectedId}
           onSelect={(id) => {
             setSelectedId(id);
@@ -1951,7 +1959,7 @@ export default function App() {
                 label="Export resolution"
                 disabled={exporting}
                 value={
-                  exportFormat === "csv"
+                  (exportFormat === "csv" || exportFormat === "rawcsv")
                     ? Math.min(exportSize, 1024)
                     : exportSize
                 }
@@ -1959,7 +1967,7 @@ export default function App() {
                   setExportSize(Number(v));
                   setExportDone(false);
                 }}
-                options={(exportFormat === "csv"
+                options={(exportFormat === "csv" || exportFormat === "rawcsv"
                   ? [256, 512, 1024]
                   : [256, 512, 1024, 2048, 4096]
                 ).map((n) => ({
@@ -1972,6 +1980,8 @@ export default function App() {
                   ? "A genuine 16-bit grayscale PNG. Output levels are applied; colors, isolines, and relief are excluded."
                   : exportFormat === "svg"
                     ? "Editable contour paths sampled at up to 1024². The SVG viewBox preserves your selected resolution."
+                    : exportFormat === "rawcsv"
+                      ? "Raw composited Float32 samples before global normalization, levels, inversion or gamma. CSV is capped at 1024²."
                     : exportFormat === "csv"
                       ? "One row per field scanline; comma-separated scalar values with an upper-left origin. CSV is capped at 1024²."
                       : exportFormat === "ply" || exportFormat === "obj"
@@ -1984,7 +1994,7 @@ export default function App() {
               </p>
               <div className="export-meta">
                 <span>Output range</span>
-                <strong>0.000 → 1.000</strong>
+                <strong>{exportFormat === "rawcsv" ? "Unmapped scalar values" : "0.000 → 1.000"}</strong>
                 <span>Destination</span>
                 <strong>Local download</strong>
               </div>

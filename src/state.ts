@@ -286,6 +286,7 @@ export function generateExport(
   doc: StudioDocument,
   resolution: number,
   signal?: AbortSignal,
+  rawOutput = false,
 ): Promise<FieldResult> {
   return new Promise((resolve, reject) => {
     if (signal?.aborted) {
@@ -343,6 +344,7 @@ export function generateExport(
         layers: doc.layers,
         settings: { ...doc.settings, resolution },
         sources: doc.sources,
+        rawOutput,
       });
     } catch (error) {
       fail(error);

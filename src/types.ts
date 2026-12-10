@@ -9,22 +9,29 @@ export interface LayerParams {
   angle: number; offset: number; sourceId?: string; channel: 'luminance' | 'red' | 'green' | 'blue' | 'alpha';
   invert: boolean; contrast: number;
 }
+export type FieldModifier =
+  | { kind: 'smooth' | 'invert' }
+  | { kind: 'threshold'; cutoff: number; softness: number }
+  | { kind: 'terrace'; steps: number }
+  | { kind: 'levels'; low: number; high: number };
 export interface FieldLayer {
   id: string; name: string; type: LayerType; enabled: boolean; opacity: number;
-  blend: BlendMode; params: LayerParams; points: FieldPoint[];
+  blend: BlendMode; params: LayerParams; points: FieldPoint[]; modifiers?: FieldModifier[];
 }
 export interface FieldSettings {
   resolution: number; seed: number; seamless: boolean; normalize: boolean;
   invert: boolean; gamma: number; min: number; max: number;
+  normalizationRange?: { min: number; max: number };
 }
 export interface RasterSource { id: string; name: string; width: number; height: number; data: Float32Array; rgba?: Uint8ClampedArray }
 export interface FieldResult {
   values: Float32Array; width: number; height: number;
   stats: { min: number; max: number; mean: number; std: number; active: number; histogram: number[] };
   elapsed: number;
+  rawRange?: { min: number; max: number };
 }
 /** Omit sources only when reusing assets already registered in this worker. */
-export interface FieldRequest { id: number; layers: FieldLayer[]; settings: FieldSettings; sources?: RasterSource[]; cache?: boolean }
+export interface FieldRequest { id: number; layers: FieldLayer[]; settings: FieldSettings; sources?: RasterSource[]; cache?: boolean; rawOutput?: boolean }
 export interface MeshData {
   name: string; positions: Float32Array; indices: Uint32Array | null;
   normals?: Float32Array; uvs?: Float32Array; curvature?: Float32Array;
