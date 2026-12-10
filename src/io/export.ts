@@ -27,7 +27,7 @@ function validateField(field: FieldResult) {
 
 export async function exportPNG(field: FieldResult, appearance: Appearance, grayscale = false): Promise<Blob> {
   validateField(field);
-  const canvas = document.createElement('canvas');
+  const canvas = typeof document === 'undefined' ? new OffscreenCanvas(field.width, field.height) : document.createElement('canvas');
   canvas.width = field.width; canvas.height = field.height;
   const ctx = canvas.getContext('2d');
   if (!ctx) throw new Error('PNG export requires a 2D canvas.');
@@ -41,6 +41,7 @@ export async function exportPNG(field: FieldResult, appearance: Appearance, gray
   const image = ctx.createImageData(field.width, field.height);
   image.data.set(pixels);
   ctx.putImageData(image, 0, 0);
+  if ('convertToBlob' in canvas) return canvas.convertToBlob({ type: 'image/png' });
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The browser could not encode this PNG.')), 'image/png'));
 }
 

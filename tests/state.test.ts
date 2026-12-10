@@ -1,6 +1,7 @@
 import test, { type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { generateExport } from "../src/state";
+import { generateExportAsset } from "../src/io/export-client";
 import { validateStoredDocument } from "../src/io/project";
 import { presetDocument } from "../src/presets";
 import type { FieldResult } from "../src/types";
@@ -24,7 +25,7 @@ class FakeWorker {
   static instances: FakeWorker[] = [];
   static postError: Error | null = null;
   onmessage:
-    | ((event: { data: { result?: FieldResult; error?: string } }) => void)
+    | ((event: { data: { result?: FieldResult; error?: string; asset?: { blob: Blob; extension: string } } }) => void)
     | null = null;
   onerror: ((event: ErrorEvent) => void) | null = null;
   onmessageerror: (() => void) | null = null;
@@ -243,4 +244,26 @@ test("Stored workspace validation rejects corruption before it reaches the UI or
       }),
     /missing|size/,
   );
+});
+
+test("Encoded exports use one worker, respect CSV resolution caps and terminate on cancellation", async (t) => {
+  installWorker(t);
+  const doc = presetDocument("terrain");
+  const pending = generateExportAsset(doc, 4096, "rawcsv");
+  const worker = FakeWorker.instances[0];
+  const request = worker.request as { resolution: number; format: string; doc: typeof doc };
+  assert.equal(request.resolution, 1024);
+  assert.equal(request.format, "rawcsv");
+  assert.equal(request.doc.layers, doc.layers);
+  const asset = { blob: new Blob(["-1,2\n"]), extension: "csv" };
+  worker.onmessage?.({ data: { asset } });
+  assert.equal(await pending, asset);
+  assert.equal(worker.terminated, true);
+  assert.equal(worker.onmessage, null);
+  const controller = new AbortController();
+  const cancelled = generateExportAsset(doc, 2048, "svg", controller.signal);
+  controller.abort();
+  await assert.rejects(cancelled, { name: "AbortError" });
+  assert.equal(FakeWorker.instances[1].terminated, true);
+  assert.equal(FakeWorker.instances[1].onmessage, null);
 });

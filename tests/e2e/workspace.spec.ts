@@ -463,3 +463,39 @@ for (const viewport of [
     });
   });
 }
+
+test("modifier stacks, locked ranges, raw export and progressive resolution work together", async ({ page }, info) => {
+  await openWorkspace(page);
+  await page.getByRole("button", { name: "Modifiers", exact: true }).click();
+  await page.getByRole("button", { name: "Add modifier", exact: true }).click();
+  await page.getByRole("combobox", { name: "Modifier 1", exact: true }).selectOption("threshold");
+  await page.getByRole("spinbutton", { name: "Threshold value", exact: true }).fill("0.65");
+  await page.getByRole("spinbutton", { name: "Threshold value", exact: true }).press("Enter");
+  await waitForField(page);
+  await page.getByRole("button", { name: "Output levels", exact: true }).click();
+  const lock = page.getByRole("checkbox", { name: "Lock normalization range", exact: true });
+  await expect(lock).toBeEnabled();
+  await lock.check();
+  await expect(lock).toBeChecked();
+  await waitForField(page);
+  await page.getByRole("combobox", { name: "Resolution", exact: true }).selectOption("1024");
+  await expect.poll(() => fieldCanvas(page).evaluate(c => (c as HTMLCanvasElement).width)).toBe(1024);
+  await waitForField(page);
+  const project = JSON.parse((await saveProject(page, info, "modifiers.heatmap.json")).toString("utf8"));
+  expect(project.layers[0].modifiers[0]).toMatchObject({ kind: "threshold", cutoff: 0.65 });
+  expect(project.settings.normalizationRange.max).toBeGreaterThan(project.settings.normalizationRange.min);
+  await page.getByRole("button", { name: /^Export/ }).click();
+  const dialog = page.getByRole("dialog", { name: "Export field", exact: true });
+  await dialog.getByRole("button", { name: /^Raw scalar samples/ }).click();
+  await dialog.getByRole("combobox", { name: "Export resolution", exact: true }).selectOption("256");
+  const downloadPromise = page.waitForEvent("download");
+  await dialog.getByRole("button", { name: "Generate & download", exact: true }).click();
+  const download = await downloadPromise;
+  expect(await download.failure()).toBeNull();
+  const path = info.outputPath("raw.csv");
+  await download.saveAs(path);
+  const rows = (await readFile(path, "utf8")).trim().split("\n");
+  expect(rows).toHaveLength(256);
+  expect(rows[0].split(",")).toHaveLength(256);
+  expect(rows[0].split(",").every(v => Number.isFinite(Number(v)))).toBeTruthy();
+});

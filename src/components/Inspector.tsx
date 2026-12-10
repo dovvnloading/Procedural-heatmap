@@ -587,7 +587,7 @@ export default function Inspector({
           )}
         </Section>
         <Section title="Output levels" defaultOpen={false}>
-          <Toggle label="Lock normalization range" detail="Keep the raw range stable across edits and export sizes" checked={Boolean(doc.settings.normalizationRange)} onChange={enabled => {
+          <Toggle label="Lock normalization range" detail="Keep the raw range stable across edits and export sizes" checked={Boolean(doc.settings.normalizationRange)} disabled={!doc.settings.normalizationRange && (computing || !field?.rawRange || field.rawRange.max - field.rawRange.min <= 1e-10)} onChange={enabled => {
             if (!enabled) setting("normalizationRange", undefined);
             else if (!computing && field?.rawRange && field.rawRange.max - field.rawRange.min > 1e-10) {
               const range = field.rawRange;

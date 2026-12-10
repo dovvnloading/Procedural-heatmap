@@ -49,7 +49,9 @@ import {
   uid,
   type StudioDocument,
 } from "./presets";
-import { useField, useStudio, generateExport } from "./state";
+import { useField, useStudio } from "./state";
+import { generateExportAsset } from "./io/export-client";
+import { exportResolution, type ExportFormat } from "./io/encode";
 import { computeField } from "./engine/field";
 import { paletteGradient, renderFieldPixels } from "./engine/palettes";
 import { importPoints, importRaster } from "./io/imports";
@@ -59,16 +61,9 @@ import {
   parseProject,
   serializeProject,
 } from "./io/project";
-import {
-  downloadBlob,
-  exportContoursSVG,
-  exportCSV,
-  exportPNG,
-  exportPNG16,
-} from "./io/export";
+import { downloadBlob } from "./io/export";
 import { createDemoMesh, importMesh } from "./mesh/import";
 import { bakeMeshAsync } from "./mesh/signals-client";
-import { createHeightfieldMesh, exportColoredMesh } from "./mesh/export";
 import FieldViewport from "./components/FieldViewport";
 import SurfaceViewport from "./components/SurfaceViewport";
 import Histogram from "./components/Histogram";
@@ -83,7 +78,6 @@ import {
 } from "./components/Controls";
 
 type View = "field" | "surface" | "split";
-type ExportFormat = "png" | "png16" | "gray" | "csv" | "rawcsv" | "svg" | "ply" | "obj";
 const FILE_ACCEPT =
   ".png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.svg,.obj,.stl,.ply,.glb,.gltf,.csv,.tsv,.json,.geojson";
 const FORMATS: {
@@ -818,36 +812,8 @@ export default function App() {
     setExportDone(false);
     setExportAsset(null);
     try {
-      const res =
-        (exportFormat === "csv" || exportFormat === "rawcsv") ? Math.min(exportSize, 1024) : exportSize;
-      const generated = await generateExport(doc, res, controller.signal, exportFormat === "rawcsv");
-      let blob: Blob,
-        extension: string = exportFormat;
-      if (exportFormat === "png") {
-        blob = await exportPNG(generated, doc.appearance);
-        extension = "png";
-      } else if (exportFormat === "gray") {
-        blob = await exportPNG(
-          generated,
-          { ...doc.appearance, opacity: 1 },
-          true,
-        );
-        extension = "png";
-      } else if (exportFormat === "png16") {
-        blob = await exportPNG16(generated);
-        extension = "png";
-      } else if (exportFormat === "svg")
-        blob = exportContoursSVG(generated, doc.appearance.contourCount);
-      else if (exportFormat === "csv" || exportFormat === "rawcsv") { blob = exportCSV(generated); extension = "csv"; }
-      else {
-        blob = exportColoredMesh(
-          doc.mesh || createHeightfieldMesh(generated, heightScale),
-          generated,
-          doc.appearance.palette,
-          doc.mesh ? projection : "uv",
-          exportFormat,
-        );
-      }
+      const res = exportResolution(exportFormat, exportSize);
+      const { blob, extension } = await generateExportAsset(doc, res, exportFormat, controller.signal);
       if (controller.signal.aborted)
         throw new DOMException("Export cancelled", "AbortError");
       const name = `${safeName()}-${exportFormat}-${res}.${extension}`;
