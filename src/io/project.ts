@@ -1,3 +1,4 @@
+import { contourCount } from '../engine/contours';
 import type { Appearance, FieldLayer, FieldSettings, MeshData, Projection, ProjectState, RasterSource } from '../types';
 import type { StudioDocument } from '../presets';
 
@@ -100,7 +101,7 @@ function validateProject(value: unknown, typedAssets = false): ValidatedProject 
   if (settings.max <= settings.min) throw new Error('The range maximum must be greater than the minimum.');
   const appearance: Appearance = {
     palette: string(a.palette, 'Palette', 64), contours: boolean(a.contours, 'Contours'),
-    contourCount: number(a.contourCount, 'Contour count', 1, 100, true), grid: boolean(a.grid, 'Grid'),
+    contourCount: contourCount(number(a.contourCount, 'Contour count', 1, 100, true)), grid: boolean(a.grid, 'Grid'),
     shade: boolean(a.shade, 'Shading'), opacity: number(a.opacity, 'Display opacity', 0, 1),
   };
   let totalPixels = 0;

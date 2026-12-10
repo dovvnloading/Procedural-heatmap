@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { inflateSync } from 'node:zlib';
-import { importPoints, validateSVG } from '../src/io/imports';
+import { importPoints, importRaster, validateSVG } from '../src/io/imports';
+import { decodePNG16 } from '../src/io/png16';
+import { contourCount, contourDistance, contourLevels } from '../src/engine/contours';
 import { exportProject, hydrateProject, parseProject, serializeProject } from '../src/io/project';
 import { crc32, exportContoursSVG, exportCSV, exportPNG16 } from '../src/io/export';
 import { presetDocument } from '../src/presets';
@@ -173,4 +175,28 @@ test('SVG saddle topology follows the bilinear determinant when the arithmetic c
   // Invert the same samples: the isoline geometry must remain unchanged.
   const inverted = await exportContoursSVG(field(2, 2, [.1, .71, .71, .47]), 1).text();
   assert.match(inverted, /M0,0\.656L0\.656,0M1,0\.875L0\.875,1/);
+});
+
+test('16-bit grayscale exports import without an 8-bit canvas or sample loss', async () => {
+  const samples = [0, 1, 257, 32768, 65534, 65535];
+  const blob = await exportPNG16(field(3, 2, samples.map(n => n / 65535)));
+  const imported = await importRaster(new File([blob], 'height.png', { type: 'image/png' }));
+  assert.equal(imported.width, 3);
+  assert.equal(imported.height, 2);
+  assert.deepEqual(Array.from(imported.data, v => Math.round(v * 65535)), samples);
+  const corrupt = new Uint8Array(await blob.arrayBuffer());
+  corrupt[29] ^= 1;
+  await assert.rejects(decodePNG16(corrupt), /checksum/);
+  await assert.rejects(decodePNG16(new Uint8Array(await blob.slice(0, -4).arrayBuffer())), /Truncated/);
+});
+
+test('contour levels are interior, shared and bounded for legacy projects', () => {
+  assert.deepEqual(contourLevels(3), [.25, .5, .75]);
+  assert.equal(contourDistance(.5, 3), 0);
+  assert.equal(contourDistance(0, 3), 1);
+  assert.equal(contourDistance(1, 3), 1);
+  assert.equal(contourCount(100), 64);
+  const saved = serializeProject(presetDocument('terrain'));
+  saved.appearance.contourCount = 100;
+  assert.equal(parseProject(JSON.stringify(saved)).appearance.contourCount, 64);
 });

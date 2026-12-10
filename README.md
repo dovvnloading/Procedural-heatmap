@@ -104,7 +104,8 @@ Source files are decoded and processed locally. Field computation runs in a Web 
 
 Autosave uses the browser's local IndexedDB storage. Saved data is validated before restoration; changes are saved in order, and a storage failure is reported in the workspace. Clearing site data, changing browsers, or using private browsing can remove that state. Download a project file for a durable, portable backup.
 
-- Image inputs are resampled to a maximum edge of 2048 pixels to bound memory use.
+- Image inputs are resampled to a maximum edge of 2048 pixels to bound memory use. Non-interlaced 16-bit grayscale PNGs up to 4096 pixels per edge are decoded as linear scalar data without 8-bit canvas quantization (native samples preserved up to the 2048-pixel source limit). Other image formats use browser decoding.
+- The 2D and 3D views and SVG exports use the same 1–64 interior contour levels. Older projects with more than 64 levels are loaded at 64.
 - Point imports support up to 10,000 sources. Large point fields and high-resolution exports are CPU-intensive.
 - Mesh imports allow up to 1.5 million vertices and 120 MB per file. Complex meshes should be decimated before interactive work.
 - Project files are limited to 128 MB, with up to 16 million raster samples across all sources.

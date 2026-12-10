@@ -17,6 +17,7 @@ import {
 import type { FieldLayer, LayerParams, FieldPoint } from "../types";
 import type { StudioDocument } from "../presets";
 import { PALETTES, paletteGradient } from "../engine/palettes";
+import { MIN_CONTOURS, MAX_CONTOURS } from "../engine/contours";
 import {
   IconButton,
   NumericInput,
@@ -514,8 +515,8 @@ export default function Inspector({
             <Slider
               label="Contour intervals"
               value={doc.appearance.contourCount}
-              min={4}
-              max={32}
+              min={MIN_CONTOURS}
+              max={MAX_CONTOURS}
               step={1}
               onChange={(v) => appearance("contourCount", v)}
             />

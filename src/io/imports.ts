@@ -1,4 +1,6 @@
 import type { FieldPoint, RasterSource } from '../types';
+import { decodePNG16, isGrayscalePNG16 } from './png16';
+import { sampleField } from '../engine/field';
 
 const MAX_POINTS = 10_000;
 const MAX_IMAGE_EDGE = 2048;
@@ -15,7 +17,17 @@ export async function importRaster(file: File): Promise<RasterSource> {
     throw new Error('Choose a PNG, JPEG, WebP, SVG, AVIF, BMP, or GIF image.');
   }
   if (extension === 'svg' || file.type === 'image/svg+xml') validateSVG(await file.text());
-  let source: ImageBitmap | HTMLImageElement;
+  if (isGrayscalePNG16(new Uint8Array(await file.slice(0, 29).arrayBuffer()))) {
+    const decoded = await decodePNG16(new Uint8Array(await file.arrayBuffer()));
+    const factor = Math.min(1, MAX_IMAGE_EDGE / Math.max(decoded.width, decoded.height));
+    const width = Math.max(1, Math.round(decoded.width * factor)), height = Math.max(1, Math.round(decoded.height * factor));
+    const data = factor === 1 ? decoded.data : new Float32Array(width * height);
+    if (factor < 1) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+      data[y * width + x] = sampleField(decoded.data, decoded.width, decoded.height, width > 1 ? x / (width - 1) : 0.5, height > 1 ? y / (height - 1) : 0.5);
+    }
+    return { id: newId('raster'), name: file.name, width, height, data };
+  }
+  let source: ImageBitmap | HTMLImageElement | undefined;
   let objectURL: string | undefined;
   try {
     try {
@@ -47,9 +59,9 @@ export async function importRaster(file: File): Promise<RasterSource> {
       const p = i * 4;
       data[i] = (0.2126 * rgba[p] + 0.7152 * rgba[p + 1] + 0.0722 * rgba[p + 2]) / 255;
     }
-    if ('close' in source) source.close();
     return { id: newId('raster'), name: file.name, width, height, data, rgba };
   } finally {
+    if (source && 'close' in source) source.close();
     if (objectURL) URL.revokeObjectURL(objectURL);
   }
 }

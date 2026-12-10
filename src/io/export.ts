@@ -1,3 +1,6 @@
+import { MIN_CONTOURS, MAX_CONTOURS, contourLevels } from '../engine/contours';
+import { crc32 } from './png16';
+export { crc32 } from './png16';
 import type { Appearance, FieldResult } from '../types';
 import { renderFieldPixels } from '../engine/palettes';
 
@@ -41,17 +44,6 @@ export async function exportPNG(field: FieldResult, appearance: Appearance, gray
   return new Promise<Blob>((resolve, reject) => canvas.toBlob(blob => blob ? resolve(blob) : reject(new Error('The browser could not encode this PNG.')), 'image/png'));
 }
 
-const crcTable = new Uint32Array(256);
-for (let n = 0; n < 256; n++) {
-  let c = n;
-  for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
-  crcTable[n] = c >>> 0;
-}
-export function crc32(bytes: Uint8Array): number {
-  let crc = 0xffffffff;
-  for (const byte of bytes) crc = crcTable[(crc ^ byte) & 0xff] ^ (crc >>> 8);
-  return (crc ^ 0xffffffff) >>> 0;
-}
 function chunk(type: string, data: Uint8Array): Uint8Array<ArrayBuffer> {
   const output = new Uint8Array(data.length + 12);
   const view = new DataView(output.buffer);
@@ -108,7 +100,7 @@ export function exportCSV(field: FieldResult): Blob {
 /** Export scalar iso-lines. For large fields contours sample at most a 1024² grid. */
 export function exportContoursSVG(field: FieldResult, levels = 12): Blob {
   validateField(field);
-  if (!Number.isInteger(levels) || levels < 1 || levels > 64) throw new Error('Use between 1 and 64 contour levels.');
+  if (!Number.isInteger(levels) || levels < MIN_CONTOURS || levels > MAX_CONTOURS) throw new Error('Use between 1 and 64 contour levels.');
   const step = Math.max(1, Math.ceil(Math.max(field.width, field.height) / 1024));
   const { width, height, values } = field;
   const paths: string[] = [];
@@ -118,8 +110,7 @@ export function exportContoursSVG(field: FieldResult, levels = 12): Blob {
   };
   function lerp(a: number, b: number, level: number) { return Math.abs(b - a) < 1e-12 ? .5 : Math.max(0, Math.min(1, (level - a) / (b - a))); }
   const format = (v: number) => Number(v.toFixed(3)).toString();
-  for (let l = 1; l <= levels; l++) {
-    const level = l / (levels + 1);
+  for (const level of contourLevels(levels)) {
     const segments: string[] = [];
     for (let y = 0; y < height - 1; y += step) for (let x = 0; x < width - 1; x += step) {
       const x2 = Math.min(x + step, width - 1), y2 = Math.min(y + step, height - 1);
