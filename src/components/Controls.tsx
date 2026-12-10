@@ -29,11 +29,13 @@ export function Toggle({
   checked,
   onChange,
   detail,
+  disabled = false,
 }: {
   label: string;
   checked: boolean;
   onChange: (v: boolean) => void;
   detail?: string;
+  disabled?: boolean;
 }) {
   return (
     <label className="toggle-row">
@@ -45,6 +47,7 @@ export function Toggle({
         type="checkbox"
         aria-label={label}
         checked={checked}
+        disabled={disabled}
         onChange={(e) => onChange(e.target.checked)}
       />
       <span className="switch" aria-hidden="true" />

@@ -1,3 +1,6 @@
+import { contourCount } from '../engine/contours';
+import { MAX_MODIFIERS } from '../engine/modifiers';
+import type { FieldModifier } from '../types';
 import type { Appearance, FieldLayer, FieldSettings, MeshData, Projection, ProjectState, RasterSource } from '../types';
 import type { StudioDocument } from '../presets';
 
@@ -54,6 +57,19 @@ function samples(value: unknown, length: number, label: string, min: number, max
   return a;
 }
 
+function validateModifier(value: unknown): FieldModifier {
+  const m = record(value, 'Modifier');
+  const kind = choice(m.kind, ['smooth', 'invert', 'threshold', 'terrace', 'levels'] as const, 'Modifier type');
+  if (kind === 'threshold') return { kind, cutoff: number(m.cutoff, 'Threshold', 0, 1), softness: number(m.softness, 'Softness', 0, 1) };
+  if (kind === 'terrace') return { kind, steps: number(m.steps, 'Terrace steps', 1, 64, true) };
+  if (kind === 'levels') {
+    const low = number(m.low, 'Modifier black point', 0, 1), high = number(m.high, 'Modifier white point', 0, 1);
+    if (high <= low) throw new Error('Modifier white point must be greater than black point.');
+    return { kind, low, high };
+  }
+  return { kind };
+}
+
 function validateLayer(value: unknown): FieldLayer {
   const l = record(value, 'Layer');
   const p = record(l.params, 'Layer parameters');
@@ -74,6 +90,7 @@ function validateLayer(value: unknown): FieldLayer {
       channel: choice(p.channel, ['luminance', 'red', 'green', 'blue', 'alpha'], 'Image channel'),
       invert: boolean(p.invert, 'Layer inversion'), contrast: number(p.contrast, 'Layer contrast', .01, 10),
     },
+    ...(l.modifiers === undefined ? {} : { modifiers: array(l.modifiers, 'Layer modifiers', MAX_MODIFIERS).map(validateModifier) }),
     points: array(l.points, 'Layer points', 10_000).map(value => {
       const pt = record(value, 'Point');
       return {
@@ -98,9 +115,16 @@ function validateProject(value: unknown, typedAssets = false): ValidatedProject 
     min: number(s.min, 'Range minimum', 0, 1), max: number(s.max, 'Range maximum', 0, 1),
   };
   if (settings.max <= settings.min) throw new Error('The range maximum must be greater than the minimum.');
+  if (s.normalizationRange !== undefined) {
+    const range = record(s.normalizationRange, 'Locked normalization range');
+    const min = number(range.min, 'Normalization minimum', -3.4028234663852886e38, 3.4028234663852886e38);
+    const max = number(range.max, 'Normalization maximum', -3.4028234663852886e38, 3.4028234663852886e38);
+    if (max - min <= 1e-10) throw new Error('Locked normalization range must have a positive span.');
+    settings.normalizationRange = { min, max };
+  }
   const appearance: Appearance = {
     palette: string(a.palette, 'Palette', 64), contours: boolean(a.contours, 'Contours'),
-    contourCount: number(a.contourCount, 'Contour count', 1, 100, true), grid: boolean(a.grid, 'Grid'),
+    contourCount: contourCount(number(a.contourCount, 'Contour count', 1, 100, true)), grid: boolean(a.grid, 'Grid'),
     shade: boolean(a.shade, 'Shading'), opacity: number(a.opacity, 'Display opacity', 0, 1),
   };
   let totalPixels = 0;

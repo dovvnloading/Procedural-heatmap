@@ -3,6 +3,7 @@ import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
 import type { Appearance, FieldResult, MeshData, Projection } from "../types";
 import { paletteColor } from "../engine/palettes";
+import { contourCount } from "../engine/contours";
 
 export interface SurfaceViewportProps {
   field: FieldResult | null;
@@ -69,8 +70,8 @@ const fragmentShader = /* glsl */ `
     }
     vec3 color = texture2D(paletteMap, vec2(clamp(signalValue, 0.0, 1.0), 0.5)).rgb;
     if (useContours) {
-      float level = signalValue * contourCount;
-      float edge = abs(fract(level + 0.5) - 0.5);
+      float level = signalValue * (contourCount + 1.0);
+      float edge = abs(level - clamp(floor(level + 0.5), 1.0, contourCount));
       float lineWidth = max(fwidth(level), 0.012);
       float contour = 1.0 - smoothstep(lineWidth * 0.38, lineWidth * 1.05, edge);
       color *= 1.0 - contour * 0.24;
@@ -699,7 +700,7 @@ export default function SurfaceViewport(props: SurfaceViewportProps) {
     const state = sceneRef.current;
     if (!state) return;
     state.material.uniforms.useContours.value = props.appearance.contours;
-    state.material.uniforms.contourCount.value = props.appearance.contourCount;
+    state.material.uniforms.contourCount.value = contourCount(props.appearance.contourCount);
     state.material.uniforms.fieldOpacity.value = props.appearance.opacity;
     state.material.uniforms.useShade.value = props.appearance.shade;
     state.grid.visible = props.appearance.grid;

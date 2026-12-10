@@ -12,6 +12,8 @@ Create, combine, inspect, and export scalar fields from procedural noise, images
 - **Mesh fields:** load a triangle mesh, map fields using its UVs or an XY/XZ/YZ planar projection, and bake geometric curvature, height, or slope signals.
 - **Layer compositing:** independent layers with visibility, opacity, and normal/add/multiply/screen/max/min/subtract blending, followed by normalization, range mapping, inversion, and gamma.
 
+Layer modifier stacks provide up to eight ordered, non-destructive smooth curves, thresholds, terraces, levels, and inversions per layer. Output levels can lock the current raw normalization range so later edits and export sizes use the same mapping. Both additions are optional in existing version 1 projects.
+
 The workspace includes a 2D preview, orbitable 3D surface, signal distribution and statistics, selectable palettes, contour overlays, undo/redo, local autosave, and portable project files. Palette changes and preview lighting do not change the underlying scalar data.
 
 ## Run locally
@@ -91,7 +93,8 @@ UV projection gives the most predictable texture baking when the mesh has a nono
 | Color PNG | Palette-mapped field with selected contour and shading appearance | Presentation, compositing, visual texture |
 | Grayscale PNG | 8-bit scalar values | General masks |
 | 16-bit PNG | True single-channel, 16-bit linear scalar values | Height maps, displacement, higher-precision masks |
-| CSV | Row-major floating-point scalar grid | Numeric analysis and custom pipelines |
+| CSV | Row-major floating-point mapped scalar grid | Numeric analysis and custom pipelines |
+| Raw CSV | Float32 composited samples before global normalization, levels, inversion and gamma | Unmapped numeric analysis |
 | SVG contours | Vector isolines at evenly spaced scalar levels | Vector overlays and further editing |
 | Vertex-colored PLY/OBJ | Field colors on imported geometry, or a generated terrain mesh when no mesh is loaded | 3D handoff and inspection |
 | Project JSON (`.heatmap.json`) | Editable composition and source assets | Portable projects and backups |
@@ -100,11 +103,12 @@ Scalar exports contain the generated field values without palette, contour, or l
 
 ## Privacy, persistence, and practical limits
 
-Source files are decoded and processed locally. Field computation runs in a Web Worker, and mesh display uses WebGL. The app contains no analytics, asset-upload service, or external processing endpoint. The site host still receives normal requests for the application files.
+Source files are decoded and processed locally. Field computation runs in a Web Worker, and mesh display uses WebGL. Interactive fields above 512² show a 256² preview before refining to the requested resolution. Completed worker computations reuse unchanged generator samples in a bounded 64 MiB LRU cache; source assets are registered once per idle worker and replaced when the project assets change. Obsolete in-flight computation is still terminated to avoid stale results. Exports always compute the requested output resolution. Export generation and encoding run together in an isolated, cancellable worker (color and grayscale PNG use the DOM encoder on older browsers lacking OffscreenCanvas). The app contains no analytics, asset-upload service, or external processing endpoint. The site host still receives normal requests for the application files.
 
 Autosave uses the browser's local IndexedDB storage. Saved data is validated before restoration; changes are saved in order, and a storage failure is reported in the workspace. Clearing site data, changing browsers, or using private browsing can remove that state. Download a project file for a durable, portable backup.
 
-- Image inputs are resampled to a maximum edge of 2048 pixels to bound memory use.
+- Image inputs are resampled to a maximum edge of 2048 pixels to bound memory use. Non-interlaced 16-bit grayscale PNGs up to 4096 pixels per edge are decoded as linear scalar data without 8-bit canvas quantization (native samples preserved up to the 2048-pixel source limit). Other image formats use browser decoding.
+- The 2D and 3D views and SVG exports use the same 1–64 interior contour levels. Older projects with more than 64 levels are loaded at 64.
 - Point imports support up to 10,000 sources. Large point fields and high-resolution exports are CPU-intensive.
 - Mesh imports allow up to 1.5 million vertices and 120 MB per file. Complex meshes should be decimated before interactive work.
 - Project files are limited to 128 MB, with up to 16 million raster samples across all sources.

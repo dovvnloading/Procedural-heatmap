@@ -49,7 +49,9 @@ import {
   uid,
   type StudioDocument,
 } from "./presets";
-import { useField, useStudio, generateExport } from "./state";
+import { useField, useStudio } from "./state";
+import { generateExportAsset } from "./io/export-client";
+import { exportResolution, type ExportFormat } from "./io/encode";
 import { computeField } from "./engine/field";
 import { paletteGradient, renderFieldPixels } from "./engine/palettes";
 import { importPoints, importRaster } from "./io/imports";
@@ -59,16 +61,9 @@ import {
   parseProject,
   serializeProject,
 } from "./io/project";
-import {
-  downloadBlob,
-  exportContoursSVG,
-  exportCSV,
-  exportPNG,
-  exportPNG16,
-} from "./io/export";
+import { downloadBlob } from "./io/export";
 import { createDemoMesh, importMesh } from "./mesh/import";
 import { bakeMeshAsync } from "./mesh/signals-client";
-import { createHeightfieldMesh, exportColoredMesh } from "./mesh/export";
 import FieldViewport from "./components/FieldViewport";
 import SurfaceViewport from "./components/SurfaceViewport";
 import Histogram from "./components/Histogram";
@@ -83,7 +78,6 @@ import {
 } from "./components/Controls";
 
 type View = "field" | "surface" | "split";
-type ExportFormat = "png" | "png16" | "gray" | "csv" | "svg" | "ply" | "obj";
 const FILE_ACCEPT =
   ".png,.jpg,.jpeg,.webp,.avif,.bmp,.gif,.svg,.obj,.stl,.ply,.glb,.gltf,.csv,.tsv,.json,.geojson";
 const FORMATS: {
@@ -121,6 +115,12 @@ const FORMATS: {
     name: "Scalar samples",
     detail: "Float32 scalar grid",
     badge: "CSV",
+  },
+  {
+    id: "rawcsv",
+    name: "Raw scalar samples",
+    detail: "Before output levels & normalization",
+    badge: "CSV · RAW",
   },
   {
     id: "ply",
@@ -812,36 +812,8 @@ export default function App() {
     setExportDone(false);
     setExportAsset(null);
     try {
-      const res =
-        exportFormat === "csv" ? Math.min(exportSize, 1024) : exportSize;
-      const generated = await generateExport(doc, res, controller.signal);
-      let blob: Blob,
-        extension: string = exportFormat;
-      if (exportFormat === "png") {
-        blob = await exportPNG(generated, doc.appearance);
-        extension = "png";
-      } else if (exportFormat === "gray") {
-        blob = await exportPNG(
-          generated,
-          { ...doc.appearance, opacity: 1 },
-          true,
-        );
-        extension = "png";
-      } else if (exportFormat === "png16") {
-        blob = await exportPNG16(generated);
-        extension = "png";
-      } else if (exportFormat === "svg")
-        blob = exportContoursSVG(generated, doc.appearance.contourCount);
-      else if (exportFormat === "csv") blob = exportCSV(generated);
-      else {
-        blob = exportColoredMesh(
-          doc.mesh || createHeightfieldMesh(generated, heightScale),
-          generated,
-          doc.appearance.palette,
-          doc.mesh ? projection : "uv",
-          exportFormat,
-        );
-      }
+      const res = exportResolution(exportFormat, exportSize);
+      const { blob, extension } = await generateExportAsset(doc, res, exportFormat, controller.signal);
       if (controller.signal.aborted)
         throw new DOMException("Export cancelled", "AbortError");
       const name = `${safeName()}-${exportFormat}-${res}.${extension}`;
@@ -1403,12 +1375,12 @@ export default function App() {
                     : "Scalar field"}
                 </strong>
                 <span className="viewport-title-separator">/</span>
-                <span>{doc.settings.resolution}²</span>
+                <span>{field && computing ? field.width : doc.settings.resolution}²</span>
               </div>
               <span className="computation-label">
                 {computing ? (
                   <>
-                    <LoaderCircle size={11} className="spinning" /> Updating
+                    <LoaderCircle size={11} className="spinning" /> {field && field.width < doc.settings.resolution ? "Preview · refining" : "Updating"}
                   </>
                 ) : error ? (
                   "Preview unavailable"
@@ -1618,6 +1590,8 @@ export default function App() {
 
         <Inspector
           doc={doc}
+          field={field}
+          computing={computing}
           selectedId={selectedId}
           onSelect={(id) => {
             setSelectedId(id);
@@ -1951,7 +1925,7 @@ export default function App() {
                 label="Export resolution"
                 disabled={exporting}
                 value={
-                  exportFormat === "csv"
+                  (exportFormat === "csv" || exportFormat === "rawcsv")
                     ? Math.min(exportSize, 1024)
                     : exportSize
                 }
@@ -1959,7 +1933,7 @@ export default function App() {
                   setExportSize(Number(v));
                   setExportDone(false);
                 }}
-                options={(exportFormat === "csv"
+                options={(exportFormat === "csv" || exportFormat === "rawcsv"
                   ? [256, 512, 1024]
                   : [256, 512, 1024, 2048, 4096]
                 ).map((n) => ({
@@ -1972,6 +1946,8 @@ export default function App() {
                   ? "A genuine 16-bit grayscale PNG. Output levels are applied; colors, isolines, and relief are excluded."
                   : exportFormat === "svg"
                     ? "Editable contour paths sampled at up to 1024². The SVG viewBox preserves your selected resolution."
+                    : exportFormat === "rawcsv"
+                      ? "Raw composited Float32 samples before global normalization, levels, inversion or gamma. CSV is capped at 1024²."
                     : exportFormat === "csv"
                       ? "One row per field scanline; comma-separated scalar values with an upper-left origin. CSV is capped at 1024²."
                       : exportFormat === "ply" || exportFormat === "obj"
@@ -1984,7 +1960,7 @@ export default function App() {
               </p>
               <div className="export-meta">
                 <span>Output range</span>
-                <strong>0.000 → 1.000</strong>
+                <strong>{exportFormat === "rawcsv" ? "Unmapped scalar values" : "0.000 → 1.000"}</strong>
                 <span>Destination</span>
                 <strong>Local download</strong>
               </div>

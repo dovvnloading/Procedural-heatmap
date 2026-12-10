@@ -1,4 +1,5 @@
 import type { Appearance } from '../types';
+import { contourCount as normalizeContourCount, contourDistance } from './contours';
 
 export interface Palette { id: string; name: string; colors: string[]; category: string }
 
@@ -43,7 +44,7 @@ function paletteTable(id: string): Uint8ClampedArray {
 export function renderFieldPixels(values: Float32Array, width: number, height: number, appearance: Appearance): Uint8ClampedArray {
   const pixels = new Uint8ClampedArray(width * height * 4);
   const table = paletteTable(appearance.palette);
-  const contourCount = Math.max(2, Math.min(64, appearance.contourCount || 12));
+  const contourCount = normalizeContourCount(appearance.contourCount);
   const alpha = Math.round(clamp(appearance.opacity ?? 1) * 255);
   const lightX = -0.45, lightY = -0.55, lightZ = 0.7;
   const slopeScale = Math.min(width, height) * 0.24;
@@ -71,9 +72,8 @@ export function renderFieldPixels(values: Float32Array, width: number, height: n
         light = 0.85 + dot * 0.24;
       }
       if (appearance.contours) {
-        const band = value * contourCount;
-        const distance = Math.abs(band - Math.round(band));
-        const footprint = Math.max(0.003, Math.hypot(dx, dy) * contourCount * 0.55);
+        const distance = contourDistance(value, contourCount);
+        const footprint = Math.max(0.003, Math.hypot(dx, dy) * (contourCount + 1) * 0.55);
         const coverage = clamp((footprint - distance) / Math.max(0.004, footprint * 0.65));
         light *= 1 - coverage * 0.27;
       }
